@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://relationship001"]
+
+[ext_resource type="Script" path="res://scripts/relationship.gd" id="1"]
+
+[node name="Relationship" type="Node2D"]
+script = ExtResource("1")

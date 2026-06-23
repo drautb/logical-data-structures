@@ -1,0 +1,63 @@
+[gd_scene load_steps=2 format=3 uid="uid://entity001"]
+
+[ext_resource type="Script" path="res://scripts/entity.gd" id="1"]
+
+[node name="Entity" type="PanelContainer"]
+script = ExtResource("1")
+mouse_filter = 0
+
+[node name="VBox" type="VBoxContainer" parent="."]
+layout_mode = 2
+theme_override_constants/separation = 0
+
+[node name="DragHandle" type="PanelContainer" parent="VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(0, 24)
+mouse_filter = 0
+
+[node name="HBox" type="HBoxContainer" parent="VBox/DragHandle"]
+layout_mode = 2
+mouse_filter = 2
+
+[node name="Spacer" type="Control" parent="VBox/DragHandle/HBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+
+[node name="Content" type="MarginContainer" parent="VBox"]
+layout_mode = 2
+theme_override_constants/margin_left = 8
+theme_override_constants/margin_right = 8
+theme_override_constants/margin_top = 4
+theme_override_constants/margin_bottom = 6
+
+[node name="ContentVBox" type="VBoxContainer" parent="VBox/Content"]
+layout_mode = 2
+theme_override_constants/separation = 2
+
+[node name="NameEdit" type="LineEdit" parent="VBox/Content/ContentVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(120, 0)
+placeholder_text = "entity name"
+alignment = 1
+
+[node name="Separator" type="HSeparator" parent="VBox/Content/ContentVBox"]
+layout_mode = 2
+
+[node name="AttrContainer" type="VBoxContainer" parent="VBox/Content/ContentVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 1
+
+[node name="AddAttrAlign" type="HBoxContainer" parent="VBox/Content/ContentVBox"]
+layout_mode = 2
+alignment = 2
+
+[node name="AddAttrButton" type="Button" parent="VBox/Content/ContentVBox/AddAttrAlign"]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(20, 20)
+text = "+"

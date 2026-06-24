@@ -22,6 +22,7 @@ const FLAT_LINEEDIT := preload("res://styles/lineedit_flat.tres")
 func _ready() -> void:
     name_edit.text = entity_name
     name_edit.text_changed.connect(func(t): entity_name = t)
+    name_edit.focus_entered.connect(func(): set_selected(false))
     _style_lineedit(name_edit)
     add_attr_button.add_theme_color_override("font_color", Color.LIGHT_GREEN)
     add_attr_button.add_theme_color_override("font_hover_color", Color.GREEN)
@@ -88,6 +89,7 @@ func _rebuild_attrs() -> void:
         row.text_changed.connect(func(t): attributes[idx] = t)
         row.id_toggled.connect(func(): _toggle_identifier(idx))
         row.deleted.connect(func(): _remove_attribute(idx))
+        row.line_edit.focus_entered.connect(func(): set_selected(false))
 
 
 func _toggle_identifier(index: int) -> void:
@@ -111,11 +113,7 @@ func _on_drag_handle_input(event: InputEvent) -> void:
         else:
             _dragging = false
     elif event is InputEventMouseMotion and _dragging:
-        position += event.relative
-        # Clamp within parent bounds
-        var parent_size = get_parent_control().size
-        position.x = clampf(position.x, -size.x + 20, parent_size.x - 20)
-        position.y = clampf(position.y, -size.y + 20, parent_size.y - 20)
+        position += event.relative / get_parent_control().scale.x
 
 
 func _gui_input(event: InputEvent) -> void:

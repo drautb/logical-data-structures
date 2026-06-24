@@ -53,7 +53,11 @@ func _create_verb_labels() -> void:
     _label_a_to_b.add_theme_color_override("font_placeholder_color", Color(0.4, 0.4, 0.4))
     _label_a_to_b.custom_minimum_size = Vector2(40, 0)
     _label_a_to_b.expand_to_text_length = true
-    _label_a_to_b.text_changed.connect(func(t): verb_a_to_b = t; _notify_dirty())
+    _label_a_to_b.text_changed.connect(
+        func(t):
+            verb_a_to_b = t
+            _notify_dirty()
+    )
     _label_a_to_b.text_submitted.connect(func(_t): _label_a_to_b.release_focus())
     add_child(_label_a_to_b)
     _label_b_to_a = LineEdit.new()
@@ -65,7 +69,11 @@ func _create_verb_labels() -> void:
     _label_b_to_a.add_theme_color_override("font_placeholder_color", Color(0.4, 0.4, 0.4))
     _label_b_to_a.custom_minimum_size = Vector2(40, 0)
     _label_b_to_a.expand_to_text_length = true
-    _label_b_to_a.text_changed.connect(func(t): verb_b_to_a = t; _notify_dirty())
+    _label_b_to_a.text_changed.connect(
+        func(t):
+            verb_b_to_a = t
+            _notify_dirty()
+    )
     _label_b_to_a.text_submitted.connect(func(_t): _label_b_to_a.release_focus())
     add_child(_label_b_to_a)
 
@@ -151,32 +159,33 @@ func hit_test(global_pos: Vector2) -> bool:
 
 
 func _get_edge_point(source: Control, target: Control) -> Vector2:
-    var source_center = source.global_position + source.size / 2.0
-    var target_center = target.global_position + target.size / 2.0
-    var rect = Rect2(source.global_position, source.size)
+    var source_rect = source.get_global_rect()
+    var target_rect = target.get_global_rect()
+    var source_center = source_rect.get_center()
+    var target_center = target_rect.get_center()
     var dir = (target_center - source_center).normalized()
     var points: Array[Vector2] = []
     if dir.x != 0:
-        var t = (rect.position.x - source_center.x) / dir.x
+        var t = (source_rect.position.x - source_center.x) / dir.x
         if t > 0:
             var p = source_center + dir * t
-            if p.y >= rect.position.y and p.y <= rect.position.y + rect.size.y:
+            if p.y >= source_rect.position.y and p.y <= source_rect.end.y:
                 points.append(p)
-        t = (rect.position.x + rect.size.x - source_center.x) / dir.x
+        t = (source_rect.end.x - source_center.x) / dir.x
         if t > 0:
             var p = source_center + dir * t
-            if p.y >= rect.position.y and p.y <= rect.position.y + rect.size.y:
+            if p.y >= source_rect.position.y and p.y <= source_rect.end.y:
                 points.append(p)
     if dir.y != 0:
-        var t = (rect.position.y - source_center.y) / dir.y
+        var t = (source_rect.position.y - source_center.y) / dir.y
         if t > 0:
             var p = source_center + dir * t
-            if p.x >= rect.position.x and p.x <= rect.position.x + rect.size.x:
+            if p.x >= source_rect.position.x and p.x <= source_rect.end.x:
                 points.append(p)
-        t = (rect.position.y + rect.size.y - source_center.y) / dir.y
+        t = (source_rect.end.y - source_center.y) / dir.y
         if t > 0:
             var p = source_center + dir * t
-            if p.x >= rect.position.x and p.x <= rect.position.x + rect.size.x:
+            if p.x >= source_rect.position.x and p.x <= source_rect.end.x:
                 points.append(p)
     if points.is_empty():
         return source_center
@@ -217,14 +226,24 @@ func _update_label_positions() -> void:
     var angle = dir.angle()
     # A→B label at 25%
     var pos_a = from + (to - from) * 0.20
-    var clear_a = (_label_a_to_b.size.x / 2.0) * absf(sin(angle)) + (_label_a_to_b.size.y / 2.0) * absf(cos(angle))
+    var clear_a = (
+        (_label_a_to_b.size.x / 2.0) * absf(sin(angle))
+        + (_label_a_to_b.size.y / 2.0) * absf(cos(angle))
+    )
     var offset_a = perp_right * (gap + clear_a)
-    _label_a_to_b.position = pos_a + offset_a - Vector2(_label_a_to_b.size.x / 2.0, _label_a_to_b.size.y / 2.0)
+    _label_a_to_b.position = (
+        pos_a + offset_a - Vector2(_label_a_to_b.size.x / 2.0, _label_a_to_b.size.y / 2.0)
+    )
     # B→A label at 75%
     var pos_b = from + (to - from) * 0.80
-    var clear_b = (_label_b_to_a.size.x / 2.0) * absf(sin(angle)) + (_label_b_to_a.size.y / 2.0) * absf(cos(angle))
+    var clear_b = (
+        (_label_b_to_a.size.x / 2.0) * absf(sin(angle))
+        + (_label_b_to_a.size.y / 2.0) * absf(cos(angle))
+    )
     var offset_b = -perp_right * (gap + clear_b)
-    _label_b_to_a.position = pos_b + offset_b - Vector2(_label_b_to_a.size.x / 2.0, _label_b_to_a.size.y / 2.0)
+    _label_b_to_a.position = (
+        pos_b + offset_b - Vector2(_label_b_to_a.size.x / 2.0, _label_b_to_a.size.y / 2.0)
+    )
     # Sync text from variable to label
     if not _label_a_to_b.has_focus():
         _label_a_to_b.set_block_signals(true)

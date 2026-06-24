@@ -70,6 +70,24 @@ layout_mode = 2
 button_pressed = false
 text = "Verb labels"
 
+[node name="Sep" type="VSeparator" parent="TopBarBg/Margin/VBox/TopBar"]
+layout_mode = 2
+
+[node name="UIScaleDown" type="Button" parent="TopBarBg/Margin/VBox/TopBar"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "UI -"
+
+[node name="UIScaleLabel" type="Label" parent="TopBarBg/Margin/VBox/TopBar"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "100%"
+
+[node name="UIScaleUp" type="Button" parent="TopBarBg/Margin/VBox/TopBar"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "UI +"
+
 [node name="TabRow" type="HBoxContainer" parent="TopBarBg/Margin/VBox"]
 unique_name_in_owner = true
 layout_mode = 2
@@ -96,6 +114,13 @@ offset_left = 406.0
 offset_top = 70.0
 grow_horizontal = 2
 grow_vertical = 2
+mouse_filter = 2
+clip_contents = true
+
+[node name="DiagramWorld" type="Control" parent="Canvas"]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 0
 mouse_filter = 2
 
 [node name="ReadingPanel" type="PanelContainer" parent="."]
@@ -132,7 +157,7 @@ layout_mode = 2
 [node name="ControlsLabel" type="RichTextLabel" parent="ReadingPanel/Margin/VBox"]
 unique_name_in_owner = true
 layout_mode = 2
-custom_minimum_size = Vector2(0, 180)
+custom_minimum_size = Vector2(0, 240)
 bbcode_enabled = true
 fit_content = false
 

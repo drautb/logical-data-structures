@@ -5,6 +5,7 @@ const RelationshipScene = preload("res://scenes/relationship.tscn")
 const DiagramSerializer = preload("res://scripts/diagram_serializer.gd")
 
 @onready var canvas: Control = %Canvas
+@onready var diagram_world: Control = %DiagramWorld
 @onready var reading_label: RichTextLabel = %ReadingLabel
 @onready var reading_panel: PanelContainer = %ReadingPanel
 @onready var controls_label: RichTextLabel = %ControlsLabel
@@ -30,6 +31,12 @@ var _panning: bool = false
 var show_zones: bool = false
 var show_verb_labels: bool = false
 var _has_unsaved_changes: bool = false
+var zoom_level: float = 1.0
+var ui_scale: float = 1.0
+
+const ZOOM_MIN := 0.25
+const ZOOM_MAX := 3.0
+const ZOOM_STEP := 0.1
 
 # Tab state
 var tabs: Array[Dictionary] = []  # [{title, data}]
@@ -39,6 +46,46 @@ var _auto_save_timer: float = 0.0
 const SAVE_DIR := "user://diagrams/"
 const WORKSPACE_FILE := "user://workspace.json"
 const AUTO_SAVE_INTERVAL := 30.0
+
+
+func _screen_to_diagram(global_pos: Vector2) -> Vector2:
+    var local_to_canvas = global_pos - canvas.global_position
+    return (local_to_canvas - diagram_world.position) / zoom_level
+
+
+func _apply_zoom(new_zoom: float, center: Vector2) -> void:
+    var old_zoom = zoom_level
+    zoom_level = clampf(new_zoom, ZOOM_MIN, ZOOM_MAX)
+    if zoom_level == old_zoom:
+        return
+    # Adjust position so the point under the cursor stays fixed
+    var local_center = center - canvas.global_position
+    diagram_world.position = (
+        local_center - (local_center - diagram_world.position) * (zoom_level / old_zoom)
+    )
+    diagram_world.scale = Vector2(zoom_level, zoom_level)
+    _mark_dirty()
+
+
+func _set_ui_scale(new_scale: float) -> void:
+    ui_scale = clampf(new_scale, 0.75, 2.0)
+    get_tree().root.content_scale_factor = ui_scale
+    (%UIScaleLabel as Label).text = "%d%%" % int(ui_scale * 100)
+    _save_workspace()
+
+
+func _draw_canvas() -> void:
+    # Draw faint axis lines through the origin in canvas-local coords
+    var origin_in_canvas = diagram_world.position
+    var axis_color = Color(1, 1, 1, 0.08)
+    # Horizontal axis
+    canvas.draw_line(
+        Vector2(0, origin_in_canvas.y), Vector2(canvas.size.x, origin_in_canvas.y), axis_color, 1.0
+    )
+    # Vertical axis
+    canvas.draw_line(
+        Vector2(origin_in_canvas.x, 0), Vector2(origin_in_canvas.x, canvas.size.y), axis_color, 1.0
+    )
 
 
 func _ready() -> void:
@@ -70,6 +117,10 @@ func _ready() -> void:
     show_zones_check.toggled.connect(func(on): show_zones = on)
     var show_verbs_check: CheckBox = %ShowVerbsCheck
     show_verbs_check.toggled.connect(func(on): show_verb_labels = on)
+    var ui_scale_down: Button = %UIScaleDown
+    var ui_scale_up: Button = %UIScaleUp
+    ui_scale_down.pressed.connect(func(): _set_ui_scale(ui_scale - 0.125))
+    ui_scale_up.pressed.connect(func(): _set_ui_scale(ui_scale + 0.125))
     tab_bar.tab_close_pressed.connect(_on_tab_close_pressed)
     tab_bar.tab_clicked.connect(_on_tab_clicked)
     # Style the active tab to match the canvas background
@@ -116,6 +167,7 @@ func _ready() -> void:
     _ensure_save_dir()
     controls_label.text = CONTROLS_TEXT.strip_edges()
     _auto_save_timer = -5.0  # Delay first auto-save to avoid overwriting just-loaded data
+    canvas.draw.connect(_draw_canvas)
     _load_workspace()
 
 
@@ -129,12 +181,15 @@ Left-click line end - toggle many (crow's foot)
 Right-click line end - toggle identifier (bar)
 Click line, then Delete key - remove connection
 Left-drag empty space - pan view
+Scroll wheel - zoom in/out
+Middle-click - reset zoom
 Click entity x - delete entity[/ul]"""
 
 var _last_hovered_entity: Control = null
 
 
 func _process(delta: float) -> void:
+    canvas.queue_redraw()
     var gpos = get_global_mouse_position()
     var hovered = _get_entity_at(gpos)
     if hovered != _last_hovered_entity:
@@ -268,7 +323,10 @@ func _ensure_save_dir() -> void:
 func _save_current_tab() -> void:
     if active_tab < 0 or active_tab >= tabs.size():
         return
-    var data = DiagramSerializer.serialize_diagram(canvas, relationships)
+    var data = DiagramSerializer.serialize_diagram(diagram_world, relationships)
+    data["zoom"] = zoom_level
+    data["pan_x"] = diagram_world.position.x
+    data["pan_y"] = diagram_world.position.y
     tabs[active_tab].data = data
     var json = JSON.stringify(data, "  ")
     var path = SAVE_DIR + tabs[active_tab].title + ".json"
@@ -294,8 +352,11 @@ func _load_tab(index: int) -> void:
                     tabs[index].data = data
     if not data.is_empty():
         relationships = DiagramSerializer.deserialize_diagram(
-            data, canvas, EntityScene, RelationshipScene, _on_entity_selected
+            data, diagram_world, EntityScene, RelationshipScene, _on_entity_selected
         )
+        zoom_level = data.get("zoom", 1.0)
+        diagram_world.scale = Vector2(zoom_level, zoom_level)
+        diagram_world.position = Vector2(data.get("pan_x", 0.0), data.get("pan_y", 0.0))
 
 
 func _clear_canvas() -> void:
@@ -303,8 +364,11 @@ func _clear_canvas() -> void:
     selected_relationship = null
     _connection_start = null
     relationships.clear()
-    for child in canvas.get_children():
+    for child in diagram_world.get_children():
         child.queue_free()
+    zoom_level = 1.0
+    diagram_world.scale = Vector2.ONE
+    diagram_world.position = canvas.size / 2.0
 
 
 func _save_workspace() -> void:
@@ -313,6 +377,7 @@ func _save_workspace() -> void:
         "active_tab": active_tab,
         "show_zones": show_zones,
         "show_verb_labels": show_verb_labels,
+        "ui_scale": ui_scale,
     }
     var file = FileAccess.open(WORKSPACE_FILE, FileAccess.WRITE)
     if file:
@@ -334,6 +399,11 @@ func _load_workspace() -> void:
                     active_tab = parsed.get("active_tab", 0)
                     show_zones = parsed.get("show_zones", false)
                     show_verb_labels = parsed.get("show_verb_labels", false)
+                    var saved_ui_scale = parsed.get("ui_scale", 1.0)
+                    if saved_ui_scale != 1.0:
+                        _set_ui_scale(saved_ui_scale)
+                    else:
+                        (%UIScaleLabel as Label).text = "100%"
                     (%ShowZonesCheck as CheckBox).button_pressed = show_zones
                     (%ShowVerbsCheck as CheckBox).button_pressed = show_verb_labels
     # Clamp or reset if invalid
@@ -433,7 +503,7 @@ func _mark_dirty() -> void:
 
 
 func _on_export_pressed() -> void:
-    var json = DiagramSerializer.serialize_to_json(canvas, relationships)
+    var json = DiagramSerializer.serialize_to_json(diagram_world, relationships)
     DisplayServer.clipboard_set(json)
 
 
@@ -512,7 +582,7 @@ func _make_entity(pos: Vector2, ename: String, attrs: Array[String], ids: Array[
     entity.attributes = attrs
     entity.is_identifier = ids
     entity.selected.connect(_on_entity_selected)
-    canvas.add_child(entity)
+    diagram_world.add_child(entity)
     entity.name_edit.text = ename
     entity._rebuild_attrs()
     return entity
@@ -532,7 +602,7 @@ func _input(event: InputEvent) -> void:
                 return
         if event.button_index == MOUSE_BUTTON_RIGHT:
             if not _is_over_entity(gpos) and canvas.get_global_rect().has_point(gpos):
-                _place_entity(canvas.get_local_mouse_position())
+                _place_entity(_screen_to_diagram(gpos))
         elif event.button_index == MOUSE_BUTTON_LEFT:
             if open_dialog.visible:
                 if not open_dialog.get_global_rect().has_point(gpos):
@@ -546,16 +616,22 @@ func _input(event: InputEvent) -> void:
                 _connection_start = null
                 _panning = true
         elif event.button_index == MOUSE_BUTTON_WHEEL_UP:
-            pass  # TODO: zoom with proper viewport camera
+            if canvas.get_global_rect().has_point(gpos):
+                _apply_zoom(zoom_level + ZOOM_STEP, gpos)
         elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-            pass  # TODO: zoom with proper viewport camera
+            if canvas.get_global_rect().has_point(gpos):
+                _apply_zoom(zoom_level - ZOOM_STEP, gpos)
+        elif event.button_index == MOUSE_BUTTON_MIDDLE:
+            if canvas.get_global_rect().has_point(gpos):
+                zoom_level = 1.0
+                diagram_world.scale = Vector2.ONE
+                diagram_world.position = canvas.size / 2.0
+                _mark_dirty()
     elif event is InputEventMouseButton and not event.pressed:
         if event.button_index == MOUSE_BUTTON_LEFT:
             _panning = false
     elif event is InputEventMouseMotion and _panning:
-        for child in canvas.get_children():
-            if child is PanelContainer:
-                child.position += event.relative
+        diagram_world.position += event.relative
     elif event is InputEventKey and event.pressed:
         if event.keycode == KEY_DELETE or event.keycode == KEY_BACKSPACE:
             if selected_relationship:
@@ -570,7 +646,7 @@ func _place_entity(pos: Vector2) -> void:
     var entity = EntityScene.instantiate()
     entity.position = pos
     entity.selected.connect(_on_entity_selected)
-    canvas.add_child(entity)
+    diagram_world.add_child(entity)
     _mark_dirty()
 
 
@@ -606,8 +682,8 @@ func _create_relationship(
     rel.a_is_many = a_many
     rel.b_is_mandatory = b_mandatory
     rel.b_is_many = b_many
-    canvas.add_child(rel)
-    canvas.move_child(rel, 0)
+    diagram_world.add_child(rel)
+    diagram_world.move_child(rel, 0)
     relationships.append(rel)
     rel.tree_exiting.connect(func(): relationships.erase(rel))
     _mark_dirty()
@@ -656,7 +732,7 @@ func _get_relationship_reading(rel: Node2D) -> String:
                 name_a if not rel.a_is_many else _pluralize_static(name_a)
             ]
         )
-    text += "\n[i]Double-click the line to edit verb phrases.[/i]"
+    text += "\n[i]Click a verb label to edit it.[/i]"
     return text
 
 
@@ -716,7 +792,7 @@ func _is_over_entity(global_pos: Vector2) -> bool:
 
 
 func _get_entity_at(global_pos: Vector2) -> Control:
-    for child in canvas.get_children():
+    for child in diagram_world.get_children():
         if child is PanelContainer and child.get_global_rect().has_point(global_pos):
             return child
     return null
@@ -752,13 +828,16 @@ func _on_arrange_pressed() -> void:
     var entities = _get_entities()
     if entities.size() < 2:
         return
+    # Reset view to origin centered
+    zoom_level = 1.0
+    diagram_world.scale = Vector2.ONE
+    diagram_world.position = canvas.size / 2.0
     var repulsion := 80000.0
     var attraction := 0.01
     var damping := 0.9
     var min_dist := 50.0
-    var iterations := 100
-    var canvas_rect = canvas.get_global_rect()
-    var center = Vector2(canvas_rect.size.x / 2.0, canvas_rect.size.y / 2.0)
+    var iterations := 1000
+    var center = _screen_to_diagram(canvas.global_position + canvas.size / 2.0)
     for _iter in range(iterations):
         var forces: Array[Vector2] = []
         forces.resize(entities.size())
@@ -807,18 +886,11 @@ func _on_arrange_pressed() -> void:
             forces[i] += (center - pos_i) * 0.001
         for i in range(entities.size()):
             entities[i].position += forces[i] * damping
-    for entity in entities:
-        entity.position.x = clampf(
-            entity.position.x, 10.0, canvas_rect.size.x - entity.size.x - 10.0
-        )
-        entity.position.y = clampf(
-            entity.position.y, 10.0, canvas_rect.size.y - entity.size.y - 10.0
-        )
 
 
 func _get_entities() -> Array[Control]:
     var entities: Array[Control] = []
-    for child in canvas.get_children():
+    for child in diagram_world.get_children():
         if child is PanelContainer:
             entities.append(child)
     return entities

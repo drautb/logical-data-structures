@@ -3,12 +3,16 @@ extends HBoxContainer
 signal text_changed(new_text: String)
 signal id_toggled
 signal deleted
+signal move_up
+signal move_down
 
 var is_id: bool = false
 
 @onready var line_edit: LineEdit = %LineEdit
 @onready var id_button: Button = %IdButton
 @onready var delete_button: Button = %DeleteButton
+@onready var move_up_button: Button = %MoveUpButton
+@onready var move_down_button: Button = %MoveDownButton
 
 const FLAT_LINEEDIT := preload("res://styles/lineedit_flat.tres")
 const BTN_SIZE := Vector2(20, 20)
@@ -26,10 +30,16 @@ func _ready() -> void:
     line_edit.text_changed.connect(func(t): text_changed.emit(t))
     id_button.pressed.connect(func(): id_toggled.emit())
     delete_button.pressed.connect(func(): deleted.emit())
+    move_up_button.pressed.connect(func(): move_up.emit())
+    move_down_button.pressed.connect(func(): move_down.emit())
     _style_lineedit()
     _color_button(delete_button, Color.INDIAN_RED)
     _compact_button(id_button)
     _compact_button(delete_button)
+    _compact_button(move_up_button)
+    _compact_button(move_down_button)
+    move_up_button.add_theme_font_size_override("font_size", 7)
+    move_down_button.add_theme_font_size_override("font_size", 7)
     id_button.custom_minimum_size = BTN_SIZE
     id_button.add_theme_font_size_override("font_size", 10)
     delete_button.custom_minimum_size = BTN_SIZE

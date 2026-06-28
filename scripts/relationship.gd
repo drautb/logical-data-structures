@@ -59,6 +59,20 @@ func _create_verb_labels() -> void:
             _notify_dirty()
     )
     _label_a_to_b.text_submitted.connect(func(_t): _label_a_to_b.release_focus())
+    var _old_verb_a := [""]
+    _label_a_to_b.focus_entered.connect(
+        func():
+            _old_verb_a[0] = verb_a_to_b
+            EventBus.editing_started.emit()
+    )
+    _label_a_to_b.focus_exited.connect(
+        func():
+            if verb_a_to_b != _old_verb_a[0]:
+                if verb_a_to_b == "":
+                    EventBus.checkpoint_requested.emit("Remove verb {a}%s{/a}" % _old_verb_a[0])
+                else:
+                    EventBus.checkpoint_requested.emit("Set verb to {a}%s{/a}" % verb_a_to_b)
+    )
     add_child(_label_a_to_b)
     _label_b_to_a = LineEdit.new()
     _label_b_to_a.placeholder_text = "verb"
@@ -75,6 +89,20 @@ func _create_verb_labels() -> void:
             _notify_dirty()
     )
     _label_b_to_a.text_submitted.connect(func(_t): _label_b_to_a.release_focus())
+    var _old_verb_b := [""]
+    _label_b_to_a.focus_entered.connect(
+        func():
+            _old_verb_b[0] = verb_b_to_a
+            EventBus.editing_started.emit()
+    )
+    _label_b_to_a.focus_exited.connect(
+        func():
+            if verb_b_to_a != _old_verb_b[0]:
+                if verb_b_to_a == "":
+                    EventBus.checkpoint_requested.emit("Remove verb {a}%s{/a}" % _old_verb_b[0])
+                else:
+                    EventBus.checkpoint_requested.emit("Set verb to {a}%s{/a}" % verb_b_to_a)
+    )
     add_child(_label_b_to_a)
 
 
@@ -96,8 +124,7 @@ func _draw() -> void:
     _draw_end_markers(from, dir_a_to_b, a_is_many, a_is_mandatory, color)
     _draw_end_markers(to, -dir_a_to_b, b_is_many, b_is_mandatory, color)
     # Debug: show clickable areas if enabled
-    var main = get_tree().current_scene
-    if main and main.get("show_zones"):
+    if EventBus.show_zones:
         draw_arc(from, END_CLICK_DISTANCE, 0, TAU, 32, Color(1, 1, 1, 0.15), 1.0)
         draw_arc(to, END_CLICK_DISTANCE, 0, TAU, 32, Color(1, 1, 1, 0.15), 1.0)
 
@@ -125,29 +152,45 @@ func _draw_end_markers(
         )
 
 
-func handle_click(global_pos: Vector2, button: int) -> bool:
-    ## Returns true if the click was handled (toggled an end marker).
+func handle_click(global_pos: Vector2, button: int) -> String:
+    ## Returns a description if handled, empty string if not.
     if not is_instance_valid(entity_a) or not is_instance_valid(entity_b):
-        return false
+        return ""
     var from = _get_edge_point(entity_a, entity_b)
     var to = _get_edge_point(entity_b, entity_a)
     var near_a = global_pos.distance_to(from) <= END_CLICK_DISTANCE
     var near_b = global_pos.distance_to(to) <= END_CLICK_DISTANCE
     if not near_a and not near_b:
-        return false
+        return ""
+    var name_a = entity_a.entity_name if entity_a.entity_name != "" else "(unnamed)"
+    var name_b = entity_b.entity_name if entity_b.entity_name != "" else "(unnamed)"
     if button == MOUSE_BUTTON_LEFT:
         if near_a:
             a_is_many = not a_is_many
+            if a_is_many:
+                return "{e}%s{/e} to {e}%s{/e} changed to many" % [name_a, name_b]
+            else:
+                return "{e}%s{/e} to {e}%s{/e} changed to single" % [name_a, name_b]
         else:
             b_is_many = not b_is_many
-        return true
+            if b_is_many:
+                return "{e}%s{/e} to {e}%s{/e} changed to many" % [name_b, name_a]
+            else:
+                return "{e}%s{/e} to {e}%s{/e} changed to single" % [name_b, name_a]
     elif button == MOUSE_BUTTON_RIGHT:
         if near_a:
             a_is_mandatory = not a_is_mandatory
+            if a_is_mandatory:
+                return "{e}%s{/e} added to {e}%s{/e} identity" % [name_b, name_a]
+            else:
+                return "{e}%s{/e} removed from {e}%s{/e} identity" % [name_b, name_a]
         else:
             b_is_mandatory = not b_is_mandatory
-        return true
-    return false
+            if b_is_mandatory:
+                return "{e}%s{/e} added to {e}%s{/e} identity" % [name_a, name_b]
+            else:
+                return "{e}%s{/e} removed from {e}%s{/e} identity" % [name_a, name_b]
+    return ""
 
 
 func hit_test(global_pos: Vector2) -> bool:
@@ -209,9 +252,7 @@ func set_selected(value: bool) -> void:
 
 
 func _notify_dirty() -> void:
-    var main = get_tree().current_scene
-    if main and main.has_method("_mark_dirty"):
-        main._mark_dirty()
+    EventBus.diagram_changed.emit()
 
 
 func _update_label_positions() -> void:
@@ -254,7 +295,34 @@ func _update_label_positions() -> void:
         _label_b_to_a.text = verb_b_to_a
         _label_b_to_a.set_block_signals(false)
     # Show/hide empty labels based on toggle
-    var main = get_tree().current_scene
-    var show_empty = main and main.get("show_verb_labels")
+    var show_empty = EventBus.show_verb_labels
     _label_a_to_b.visible = verb_a_to_b != "" or show_empty or _label_a_to_b.has_focus()
     _label_b_to_a.visible = verb_b_to_a != "" or show_empty or _label_b_to_a.has_focus()
+
+
+func serialize(entity_map: Dictionary) -> Dictionary:
+    return {
+        "entity_a_index": entity_map[entity_a],
+        "entity_b_index": entity_map[entity_b],
+        "a_is_many": a_is_many,
+        "a_is_mandatory": a_is_mandatory,
+        "b_is_many": b_is_many,
+        "b_is_mandatory": b_is_mandatory,
+        "verb_a_to_b": verb_a_to_b,
+        "verb_b_to_a": verb_b_to_a,
+    }
+
+
+func deserialize(data: Dictionary) -> void:
+    a_is_many = data.get("a_is_many", false)
+    a_is_mandatory = data.get("a_is_mandatory", false)
+    b_is_many = data.get("b_is_many", false)
+    b_is_mandatory = data.get("b_is_mandatory", false)
+    verb_a_to_b = data.get("verb_a_to_b", "")
+    verb_b_to_a = data.get("verb_b_to_a", "")
+    _label_a_to_b.set_block_signals(true)
+    _label_b_to_a.set_block_signals(true)
+    _label_a_to_b.text = verb_a_to_b
+    _label_b_to_a.text = verb_b_to_a
+    _label_a_to_b.set_block_signals(false)
+    _label_b_to_a.set_block_signals(false)

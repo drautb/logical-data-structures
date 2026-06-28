@@ -38,12 +38,14 @@ Interactive diagramming tool for constructing Logical Data Structure (LDS) diagr
 
 **Entities:**
 - Right-click canvas to place entities
-- Drag handle bar to reposition (visually distinct darker color)
+- Drag handle bar to reposition and select (visually distinct darker color)
 - Inline editing: entity name (centered), attributes (with expand-to-text)
 - ID toggle per attribute (gold "ID" button + gold underline)
 - Add/remove attributes with compact green +/red × buttons
+- Reorder attributes with stacked ^/v buttons per row
 - Select entity (blue highlight) → Delete key to remove
 - Entity boxes expand to fit long attribute names
+- Editing a text field deselects entity (prevents accidental deletion)
 
 **Relationships:**
 - Shift+click two entities to connect
@@ -59,7 +61,8 @@ Interactive diagramming tool for constructing Logical Data Structure (LDS) diagr
 
 **Reading Panel (left side):**
 - Shows entity reading on hover with BBCode colored text (cyan=entities, green=attributes)
-- Bullet 1: "About each X, we remember its A, its B, and its C."
+- Shows relationship reading on hover (memory phrases + verb phrases)
+- Bullet 1: "About each X, we can remember its A, its B, and its C."
 - Bullet 2: "Each X is identified by its A." (or "combination of...")
 - "Or:" alternate section with uniqueness/combination rules
 - Pluralization engine (handles -s, -es, -ies)
@@ -82,20 +85,67 @@ Interactive diagramming tool for constructing Logical Data Structure (LDS) diagr
 - Clipboard Export/Import buttons (cross-platform)
 
 **Layout:**
-- Force-directed auto-arrange (box-aware repulsion, respects verb label widths)
+- Force-directed auto-arrange (1000 iterations, centers at origin)
 - Canvas panning (left-drag empty space)
-- Entity drag clamping (stays mostly within canvas)
+- Scroll-wheel zoom (centered on cursor, 0.25x–3.0x)
+- Middle-click resets zoom and centers origin
+- Faint x/y axis lines through origin
+- Canvas clipping (diagram doesn't bleed into toolbar/reading panel)
 
 **UI/Chrome:**
-- Dark theme (custom minimal theme resource)
-- Toolbar: Open, Save, Import, Export, Arrange, Endpoint zones, Verb labels
+- Dark theme (custom minimal theme resource, no rounded corners)
+- Toolbar: Open, Save, Import, Export, Undo, Redo, Arrange, Endpoint zones, Verb labels, UI Scale (−/+/100%/200%)
+- Reading panel (left): collapsible with `<`/`>` toggle, resizable
+- History panel (right): collapsible with `<`/`>` toggle, BBCode-colored entries
 - Tab row below toolbar (indented to match reading panel width)
-- Custom loading screen (no Godot logo, dark background)
+- Custom HTML shell for export (no post-export patches needed)
 - Custom favicon (ER diagram icon)
 - Stretch mode disabled (larger screens get more space)
+- UI scale via content_scale_factor (persisted in workspace.json)
+- Zoom/pan state saved per tab
+- Undo/redo with history panel, time-travel mode, keyboard shortcuts
 
 ### Not Yet Implemented
 - See TODO.md
+
+## Undo/Redo Design (Implemented)
+
+**Architecture:**
+- `UndoManager` RefCounted class — one instance per tab, stored in-memory only (not persisted)
+- Snapshot-based: each checkpoint stores a full serialized diagram state + description string
+- Max 50 entries per tab; oldest dropped when exceeded
+- New edit after undo truncates the future (standard diverge behavior)
+- Duplicate state check prevents no-op checkpoints
+
+**Checkpointing:**
+- `_checkpoint(description)` called AFTER mutations via `call_deferred` (ensures scene tree settled)
+- `_restoring` flag prevents spurious checkpoints during undo/redo restore
+- Descriptions are context-rich: "Rename 'Customer' to 'Client'", "'email' added to Order identity"
+
+**History Panel (right side):**
+- Collapsible panel on right side of canvas with `<`/`>` drawer toggle
+- Default width 400px, canvas resizes when panel opens/closes
+- Shows BBCode-colored list of all history entries (cyan for entities, green for attributes/verbs)
+- Current position highlighted in gold, future entries dimmed gray
+- Click any entry to jump to that state (non-destructive preview)
+- Making an edit while viewing a past state truncates future and commits
+
+**Time-travel mode (viewing past state):**
+- Semi-transparent overlay dims the diagram (15% black)
+- Centered amber bar at top with rounded bottom corners: "VIEWING HISTORY - make an edit to return to present"
+- Save, Export, Import buttons disabled
+
+**Shortcuts:**
+- Ctrl+Z = undo, Ctrl+Y / Ctrl+Shift+Z = redo
+- Undo/Redo buttons in toolbar (disabled when unavailable)
+
+**Tracked actions:**
+- Place/delete entity, create/delete relationship
+- Move entity, arrange layout
+- Edit entity name, edit attribute text, edit verb phrases (with before→after descriptions)
+- Add/remove/reorder attributes
+- Toggle cardinality ("Customer to Order changed to many/single")
+- Toggle identity ("'email' added to/removed from Customer identity")
 
 ## File Structure
 
@@ -106,15 +156,19 @@ gdformatrc                 # gdformat config (4 spaces, line length 100)
 scenes/
   main.tscn                # Main scene: toolbar, tabs, canvas, reading panel, open dialog
   entity.tscn              # Entity node (instanced per entity)
-  attribute_row.tscn       # Attribute row (LineEdit + ID button + × button)
+  attribute_row.tscn       # Attribute row (^/v + LineEdit + ID button + × button)
   relationship.tscn        # Relationship line node
   test_scene.tscn          # Visual test scene for screenshot iteration
 scripts/
-  main.gd                  # App controller: tabs, input, layout, persistence
-  entity.gd                # Entity data, inline editing, drag, selection, reading generation
-  attribute_row.gd         # Attribute row: ID toggle, underline, compact buttons
-  relationship.gd          # Line drawing, cardinality markers, verb labels, hit testing
+  main.gd                  # App controller: tabs, layout, persistence, zoom/pan
+  input_handler.gd         # Input routing (mouse, keyboard, zoom) — RefCounted
+  undo_manager.gd          # Undo/redo history management — RefCounted, one per tab
+  entity.gd                # Entity data, inline editing, drag, selection, serialize/deserialize
+  attribute_row.gd         # Attribute row: ID toggle, underline, reorder, compact buttons
+  relationship.gd          # Line drawing, cardinality markers, verb labels, hit testing, serialize
   diagram_serializer.gd    # JSON serialization/deserialization of diagrams
+  reading_generator.gd     # LDS reading text generation (entity + relationship readings)
+  event_bus.gd             # Global event bus autoload (signals + shared state)
   screenshot_helper.gd     # Autoload for headless screenshot capture (not in export)
   test_scene.gd            # Test scene script
 styles/
@@ -122,8 +176,10 @@ styles/
   entity_selected.tres     # Entity selected state (blue border)
 theme/
   minimal.tres             # Project-wide dark theme
-export/                    # WASM build output (serve with http server)
+assets/                    # Source resources for export
+  custom_shell.html        # Custom HTML template for web export
   favicon.png              # Custom ER diagram favicon
+export/                    # WASM build output (ephemeral, not committed)
 CONTEXT.md                 # This file
 TODO.md                    # Feature backlog
 GODOT_SCREENSHOT_GUIDE.md  # How to iterate visually via Docker+Xvfb
@@ -133,22 +189,27 @@ Godot_v4.7-stable_linux.x86_64  # Godot binary (don't commit)
 ## Key Design Decisions
 
 - Entities are PanelContainers with VBox layout (drag handle + content margin + attributes)
-- Relationships are Node2D children of canvas using `_draw()` for lines/markers
+- Relationships are Node2D children of DiagramWorld using `_draw()` for lines/markers
 - Verb labels are LineEdit children of the relationship Node2D, repositioned every frame
+- DiagramWorld is a scaled/positioned Control inside Canvas for zoom/pan isolation
 - Tab switching uses `tab_clicked` signal only (no `tab_changed` to avoid signal loops)
 - Auto-save timer in `_process`, delayed 5s on startup to avoid overwriting loaded data
 - `_mark_dirty()` enables Save button; auto-save and manual save both clear dirty state
-- Serialize/deserialize via static `DiagramSerializer` class (RefCounted)
+- Entity owns serialize()/deserialize() — DiagramSerializer delegates to them
+- Relationship owns serialize()/deserialize() — same pattern as entity
+- ReadingGenerator is a standalone RefCounted class with all LDS reading logic
+- InputHandler is a RefCounted class that routes all input events (match-based dispatch)
+- EventBus autoload for decoupled communication (editing_started, diagram_changed, shared state)
+- Selection model: only drag handle selects; any text focus deselects via EventBus.editing_started
 - Relationship verb labels synced from variable to label with `set_block_signals` to prevent loops
 - Label positioning uses trigonometric clearance: `(w/2)*|sin θ| + (h/2)*|cos θ|`
-- Entity selection serves as connection-start indicator for Shift+click workflow
 
 ## LDS Reading Rules
 
 Each entity reading has two sections:
 
 **Section 1 (bullets):**
-- "About each X, we remember its A, its B, and its C." (attributes + related entities)
+- "About each X, we can remember its A, its B, and its C." (attributes + related entities)
 - "Each X is identified by its A." or "...combination of its A and its B."
 
 **Section 2 ("Or:" alternate):**
@@ -166,14 +227,9 @@ Each entity reading has two sections:
 ## Build/Export Commands
 
 ```bash
-# Export to WASM
+# Export to WASM (custom HTML shell, then copy favicon to output)
 docker run --rm -v "$(pwd)":/project -v "$HOME/.local/share/godot/export_templates":/root/.local/share/godot/export_templates -w /project godot-test bash -c "./Godot_v4.7-stable_linux.x86_64 --headless --export-release 'Web' export/index.html"
-
-# Post-export HTML patches
-sed -i 's|show-image--true fullsize--true use-filter--true" src="index.png"|show-image--false" src=""|' export/index.html
-sed -i 's|background-color: #242424;|background-color: #2b2b30;|' export/index.html
-sed -i 's|width: 50%;|width: 30%;|' export/index.html
-sed -i 's|href="index.icon.png"|href="favicon.png"|' export/index.html
+cp assets/favicon.png export/favicon.png
 
 # Screenshot iteration (add ScreenshotHelper autoload to project.godot first)
 docker run --rm -v "$(pwd)":/project -w /project -e LIBGL_ALWAYS_SOFTWARE=1 -e MESA_GL_VERSION_OVERRIDE=3.3 godot-test bash -c "timeout 15 xvfb-run -a -s '-screen 0 1280x720x24' ./Godot_v4.7-stable_linux.x86_64 --display-driver x11 --rendering-driver opengl3 2>&1"
@@ -182,5 +238,5 @@ docker run --rm -v "$(pwd)":/project -w /project -e LIBGL_ALWAYS_SOFTWARE=1 -e M
 gdformat scripts/*.gd
 
 # Zip for distribution
-zip -r lds-diagram-tool.zip . -x "./Godot_v4.7*" -x "./export/*" -x "./.godot/*" -x "./test_screenshot.png" -x "./core.*"
+zip -r lds-diagram-tool.zip . -x "./Godot_v4.7*" -x "./export/*" -x "./.godot/*" -x "./test_screenshot.*" -x "./test_frame.*" -x "./core.*" -x "./.gitignore"
 ```

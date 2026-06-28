@@ -54,6 +54,21 @@ unique_name_in_owner = true
 layout_mode = 2
 text = "Export"
 
+[node name="Sep1" type="VSeparator" parent="TopBarBg/Margin/VBox/TopBar"]
+layout_mode = 2
+
+[node name="UndoButton" type="Button" parent="TopBarBg/Margin/VBox/TopBar"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Undo"
+disabled = true
+
+[node name="RedoButton" type="Button" parent="TopBarBg/Margin/VBox/TopBar"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Redo"
+disabled = true
+
 [node name="ArrangeButton" type="Button" parent="TopBarBg/Margin/VBox/TopBar"]
 unique_name_in_owner = true
 layout_mode = 2
@@ -87,6 +102,16 @@ text = "100%"
 unique_name_in_owner = true
 layout_mode = 2
 text = "UI +"
+
+[node name="UIScale100" type="Button" parent="TopBarBg/Margin/VBox/TopBar"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "100%"
+
+[node name="UIScale200" type="Button" parent="TopBarBg/Margin/VBox/TopBar"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "200%"
 
 [node name="TabRow" type="HBoxContainer" parent="TopBarBg/Margin/VBox"]
 unique_name_in_owner = true
@@ -172,6 +197,15 @@ grow_horizontal = 0
 mouse_filter = 0
 mouse_default_cursor_shape = 10
 
+[node name="ReadingToggle" type="Button" parent="."]
+unique_name_in_owner = true
+layout_mode = 1
+offset_left = 406.0
+offset_top = 74.0
+offset_right = 430.0
+offset_bottom = 100.0
+text = "<"
+
 [node name="OpenDialog" type="PanelContainer" parent="."]
 unique_name_in_owner = true
 visible = false
@@ -204,3 +238,68 @@ size_flags_vertical = 3
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
+
+[node name="HistoryPanel" type="PanelContainer" parent="."]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1
+anchor_left = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -400.0
+offset_top = 70.0
+offset_right = 0.0
+grow_horizontal = 0
+grow_vertical = 2
+
+[node name="Margin" type="MarginContainer" parent="HistoryPanel"]
+layout_mode = 2
+theme_override_constants/margin_left = 8
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_right = 8
+theme_override_constants/margin_bottom = 8
+
+[node name="VBox" type="VBoxContainer" parent="HistoryPanel/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="Title" type="Label" parent="HistoryPanel/Margin/VBox"]
+layout_mode = 2
+text = "History"
+
+[node name="Scroll" type="ScrollContainer" parent="HistoryPanel/Margin/VBox"]
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 2
+
+[node name="HistoryList" type="VBoxContainer" parent="HistoryPanel/Margin/VBox/Scroll"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="HistoryToggle" type="Button" parent="."]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -24.0
+offset_top = 74.0
+offset_right = 0.0
+offset_bottom = 100.0
+grow_horizontal = 0
+text = "<"
+
+[node name="HistoryResizeHandle" type="Control" parent="."]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1
+anchor_left = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -406.0
+offset_top = 70.0
+offset_right = -400.0
+grow_horizontal = 0
+mouse_filter = 0
+mouse_default_cursor_shape = 10

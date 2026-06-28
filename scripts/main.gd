@@ -2,6 +2,7 @@ extends Control
 
 const EntityScene = preload("res://scenes/entity.tscn")
 const RelationshipScene = preload("res://scenes/relationship.tscn")
+const HistoryEntryScene = preload("res://scenes/history_entry.tscn")
 const DiagramSerializer = preload("res://scripts/diagram_serializer.gd")
 
 @onready var canvas: Control = %Canvas
@@ -10,6 +11,7 @@ const DiagramSerializer = preload("res://scripts/diagram_serializer.gd")
 @onready var reading_panel: PanelContainer = %ReadingPanel
 @onready var controls_label: RichTextLabel = %ControlsLabel
 @onready var resize_handle: Control = %ResizeHandle
+@onready var history_resize_handle: Control = %HistoryResizeHandle
 @onready var arrange_button: Button = %ArrangeButton
 @onready var tab_row: HBoxContainer = %TabRow
 @onready var tab_bar: TabBar = %TabBar
@@ -25,12 +27,23 @@ var selected_relationship: Node2D = null
 var _connection_start: Control = null
 var relationships: Array[Node2D] = []
 var _resizing_panel: bool = false
+var _resizing_history_panel: bool = false
 var _last_tab_click_time: float = 0.0
 var _last_tab_click_index: int = -1
 var _panning: bool = false
-var show_zones: bool = false
-var show_verb_labels: bool = false
+var _input_handler: InputHandler
+var show_zones: bool:
+    get:
+        return EventBus.show_zones
+    set(v):
+        EventBus.show_zones = v
+var show_verb_labels: bool:
+    get:
+        return EventBus.show_verb_labels
+    set(v):
+        EventBus.show_verb_labels = v
 var _has_unsaved_changes: bool = false
+var _restoring: bool = false
 var zoom_level: float = 1.0
 var ui_scale: float = 1.0
 
@@ -39,7 +52,7 @@ const ZOOM_MAX := 3.0
 const ZOOM_STEP := 0.1
 
 # Tab state
-var tabs: Array[Dictionary] = []  # [{title, data}]
+var tabs: Array[Dictionary] = []  # [{title, data, undo_manager}]
 var active_tab: int = -1
 var _auto_save_timer: float = 0.0
 
@@ -86,10 +99,33 @@ func _draw_canvas() -> void:
     canvas.draw_line(
         Vector2(origin_in_canvas.x, 0), Vector2(origin_in_canvas.x, canvas.size.y), axis_color, 1.0
     )
+    # Time-travel indicator
+    var um = _get_undo_manager()
+    if um and not um.is_at_present() and um.get_current_index() >= 0:
+        # Dim overlay
+        canvas.draw_rect(Rect2(Vector2.ZERO, canvas.size), Color(0, 0, 0, 0.15))
+        # Centered bar with rounded bottom corners
+        var bar_w = canvas.size.x * 0.5
+        var bar_x = (canvas.size.x - bar_w) / 2.0
+        var bar_rect = Rect2(bar_x, 0, bar_w, 34)
+        var bar_style = StyleBoxFlat.new()
+        bar_style.bg_color = Color(0.8, 0.5, 0.0, 0.9)
+        bar_style.corner_radius_bottom_left = 8
+        bar_style.corner_radius_bottom_right = 8
+        canvas.draw_style_box(bar_style, bar_rect)
+        var font = ThemeDB.fallback_font
+        var text = "VIEWING HISTORY - make an edit to return to present"
+        var text_w = font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x
+        var text_x = bar_x + (bar_w - text_w) / 2.0
+        canvas.draw_string(
+            font, Vector2(text_x, 23), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color.WHITE
+        )
 
 
 func _ready() -> void:
+    _input_handler = InputHandler.new(self)
     resize_handle.gui_input.connect(_on_resize_handle_input)
+    history_resize_handle.gui_input.connect(_on_history_resize_handle_input)
     new_tab_button.pressed.connect(_on_new_tab)
     new_tab_button.add_theme_color_override("font_color", Color.LIGHT_GREEN)
     new_tab_button.add_theme_color_override("font_hover_color", Color.GREEN)
@@ -113,6 +149,10 @@ func _ready() -> void:
     export_button.pressed.connect(_on_export_pressed)
     import_button.pressed.connect(_on_import_pressed)
     arrange_button.pressed.connect(_on_arrange_pressed)
+    (%UndoButton as Button).pressed.connect(_undo)
+    (%RedoButton as Button).pressed.connect(_redo)
+    (%HistoryToggle as Button).pressed.connect(_toggle_history_panel)
+    (%ReadingToggle as Button).pressed.connect(_toggle_reading_panel)
     var show_zones_check: CheckBox = %ShowZonesCheck
     show_zones_check.toggled.connect(func(on): show_zones = on)
     var show_verbs_check: CheckBox = %ShowVerbsCheck
@@ -121,6 +161,8 @@ func _ready() -> void:
     var ui_scale_up: Button = %UIScaleUp
     ui_scale_down.pressed.connect(func(): _set_ui_scale(ui_scale - 0.125))
     ui_scale_up.pressed.connect(func(): _set_ui_scale(ui_scale + 0.125))
+    (%UIScale100 as Button).pressed.connect(func(): _set_ui_scale(1.0))
+    (%UIScale200 as Button).pressed.connect(func(): _set_ui_scale(2.0))
     tab_bar.tab_close_pressed.connect(_on_tab_close_pressed)
     tab_bar.tab_clicked.connect(_on_tab_clicked)
     # Style the active tab to match the canvas background
@@ -168,6 +210,9 @@ func _ready() -> void:
     controls_label.text = CONTROLS_TEXT.strip_edges()
     _auto_save_timer = -5.0  # Delay first auto-save to avoid overwriting just-loaded data
     canvas.draw.connect(_draw_canvas)
+    EventBus.editing_started.connect(_on_editing_started)
+    EventBus.diagram_changed.connect(_mark_dirty)
+    EventBus.checkpoint_requested.connect(_checkpoint)
     _load_workspace()
 
 
@@ -192,12 +237,19 @@ func _process(delta: float) -> void:
     canvas.queue_redraw()
     var gpos = get_global_mouse_position()
     var hovered = _get_entity_at(gpos)
-    if hovered != _last_hovered_entity:
-        _last_hovered_entity = hovered
-        if hovered and is_instance_valid(hovered):
+    if hovered and is_instance_valid(hovered):
+        if hovered != _last_hovered_entity:
+            _last_hovered_entity = hovered
             reading_label.text = hovered.get_reading(relationships)
+    else:
+        _last_hovered_entity = null
+        var hovered_rel = _get_relationship_at(gpos)
+        if hovered_rel:
+            reading_label.text = _get_relationship_reading(hovered_rel)
         elif selected_relationship and is_instance_valid(selected_relationship):
             reading_label.text = _get_relationship_reading(selected_relationship)
+        elif selected_entity and is_instance_valid(selected_entity):
+            reading_label.text = selected_entity.get_reading(relationships)
         else:
             reading_label.text = "Hover over an entity to see its reading."
     # Auto-save
@@ -215,7 +267,7 @@ func _process(delta: float) -> void:
 func _on_new_tab() -> void:
     _save_current_tab()
     var title = _unique_title("Untitled")
-    tabs.append({"title": title, "data": {}})
+    tabs.append({"title": title, "data": {}, "undo_manager": UndoManager.new()})
     active_tab = tabs.size() - 1
     _clear_canvas()
     _sync_tab_bar()
@@ -351,12 +403,25 @@ func _load_tab(index: int) -> void:
                     data = parsed
                     tabs[index].data = data
     if not data.is_empty():
-        relationships = DiagramSerializer.deserialize_diagram(
-            data, diagram_world, EntityScene, RelationshipScene, _on_entity_selected
+        relationships = (
+            DiagramSerializer
+            . deserialize_diagram(
+                data,
+                diagram_world,
+                EntityScene,
+                RelationshipScene,
+                _on_entity_selected,
+            )
         )
         zoom_level = data.get("zoom", 1.0)
         diagram_world.scale = Vector2(zoom_level, zoom_level)
         diagram_world.position = Vector2(data.get("pan_x", 0.0), data.get("pan_y", 0.0))
+    # Save initial state if undo history is empty
+    var um = tabs[index].get("undo_manager") as UndoManager
+    if um and um.get_entries().is_empty():
+        var state = DiagramSerializer.serialize_diagram(diagram_world, relationships)
+        um.checkpoint(state, "Initial state")
+    _update_undo_ui()
 
 
 func _clear_canvas() -> void:
@@ -364,8 +429,10 @@ func _clear_canvas() -> void:
     selected_relationship = null
     _connection_start = null
     relationships.clear()
-    for child in diagram_world.get_children():
-        child.queue_free()
+    var children = diagram_world.get_children()
+    for child in children:
+        diagram_world.remove_child(child)
+        child.free()
     zoom_level = 1.0
     diagram_world.scale = Vector2.ONE
     diagram_world.position = canvas.size / 2.0
@@ -395,7 +462,9 @@ func _load_workspace() -> void:
                     var tab_titles = parsed.get("tabs", [])
                     for title in tab_titles:
                         if title is String and title != "":
-                            tabs.append({"title": title, "data": {}})
+                            tabs.append(
+                                {"title": title, "data": {}, "undo_manager": UndoManager.new()}
+                            )
                     active_tab = parsed.get("active_tab", 0)
                     show_zones = parsed.get("show_zones", false)
                     show_verb_labels = parsed.get("show_verb_labels", false)
@@ -416,7 +485,7 @@ func _load_workspace() -> void:
 
 
 func _create_sample_tab() -> void:
-    tabs.append({"title": "Sample", "data": {}})
+    tabs.append({"title": "Sample", "data": {}, "undo_manager": UndoManager.new()})
     active_tab = 0
     _create_sample_diagram()
     _save_current_tab()
@@ -432,8 +501,10 @@ func _on_open_pressed() -> void:
 
 
 func _populate_open_list() -> void:
-    for child in open_list.get_children():
-        child.queue_free()
+    var old = open_list.get_children()
+    for child in old:
+        open_list.remove_child(child)
+        child.free()
     var dir = DirAccess.open(SAVE_DIR)
     if not dir:
         return
@@ -472,7 +543,7 @@ func _populate_open_list() -> void:
 
 func _open_saved_diagram(title: String) -> void:
     _save_current_tab()
-    tabs.append({"title": title, "data": {}})
+    tabs.append({"title": title, "data": {}, "undo_manager": UndoManager.new()})
     active_tab = tabs.size() - 1
     _load_tab(active_tab)
     _sync_tab_bar()
@@ -502,6 +573,158 @@ func _mark_dirty() -> void:
     (%SaveButton as Button).disabled = false
 
 
+func _get_undo_manager() -> UndoManager:
+    if active_tab < 0 or active_tab >= tabs.size():
+        return null
+    return tabs[active_tab].get("undo_manager")
+
+
+func _checkpoint(description: String) -> void:
+    # Save the current state as a checkpoint. Call AFTER mutations complete.
+    # Use call_deferred to ensure the scene tree has settled (e.g., after queue_free).
+    call_deferred("_do_checkpoint", description)
+
+
+func _do_checkpoint(description: String) -> void:
+    if _restoring:
+        return
+    var um = _get_undo_manager()
+    if um:
+        var state = DiagramSerializer.serialize_diagram(diagram_world, relationships)
+        # Skip if state hasn't changed from last checkpoint
+        var entries = um.get_entries()
+        if not entries.is_empty():
+            var last = entries[um.get_current_index()]
+            if last.state == state:
+                return
+        um.checkpoint(state, description)
+        _update_undo_ui()
+
+
+func _undo() -> void:
+    var um = _get_undo_manager()
+    if um and um.can_undo():
+        var state = um.undo()
+        if not state.is_empty():
+            _restore_state(state)
+        _update_undo_ui()
+
+
+func _redo() -> void:
+    var um = _get_undo_manager()
+    if um and um.can_redo():
+        var state = um.redo()
+        if not state.is_empty():
+            _restore_state(state)
+        _update_undo_ui()
+
+
+func _jump_to_history(index: int) -> void:
+    var um = _get_undo_manager()
+    if um:
+        var state = um.jump_to(index)
+        if not state.is_empty():
+            _restore_state(state)
+        _update_undo_ui()
+
+
+func _update_undo_ui() -> void:
+    var um = _get_undo_manager()
+    if um:
+        (%UndoButton as Button).disabled = not um.can_undo()
+        (%RedoButton as Button).disabled = not um.can_redo()
+        # Time-travel mode: disable Save/Export/Import when viewing past
+        var at_present = um.is_at_present() or um.get_current_index() == -1
+        (%SaveButton as Button).disabled = not at_present and not _has_unsaved_changes
+        (%ExportButton as Button).disabled = not at_present
+        (%ImportButton as Button).disabled = not at_present
+    else:
+        (%UndoButton as Button).disabled = true
+        (%RedoButton as Button).disabled = true
+    _refresh_history_panel()
+
+
+func _toggle_history_panel() -> void:
+    var panel = %HistoryPanel as PanelContainer
+    panel.visible = not panel.visible
+    var toggle = %HistoryToggle as Button
+    toggle.text = ">" if panel.visible else "<"
+    if panel.visible:
+        var panel_width = -panel.offset_left  # offset_left is negative
+        canvas.offset_right = panel.offset_left - 6.0
+        history_resize_handle.visible = true
+        history_resize_handle.offset_left = panel.offset_left - 6.0
+        history_resize_handle.offset_right = panel.offset_left
+        toggle.offset_left = panel.offset_left - 24.0
+        toggle.offset_right = panel.offset_left
+        _refresh_history_panel()
+    else:
+        canvas.offset_right = 0.0
+        history_resize_handle.visible = false
+        toggle.offset_left = -24.0
+        toggle.offset_right = 0.0
+
+
+func _toggle_reading_panel() -> void:
+    var visible = reading_panel.visible
+    reading_panel.visible = not visible
+    resize_handle.visible = not visible
+    (%ReadingToggle as Button).text = "<" if reading_panel.visible else ">"
+    if reading_panel.visible:
+        canvas.offset_left = reading_panel.offset_right + 6.0
+        (%ReadingToggle as Button).offset_left = reading_panel.offset_right + 6.0
+        (%ReadingToggle as Button).offset_right = reading_panel.offset_right + 30.0
+    else:
+        canvas.offset_left = 0.0
+        (%ReadingToggle as Button).offset_left = 0.0
+        (%ReadingToggle as Button).offset_right = 24.0
+
+
+func _refresh_history_panel() -> void:
+    var list = %HistoryList as VBoxContainer
+    for child in list.get_children():
+        list.remove_child(child)
+        child.free()
+    var um = _get_undo_manager()
+    if not um:
+        return
+    var entries = um.get_entries()
+    var current_idx = um.get_current_index()
+    for i in range(entries.size() - 1, -1, -1):
+        var entry = HistoryEntryScene.instantiate()
+        var row_idx = entries.size() - 1 - i
+        var state: int
+        if i == current_idx:
+            state = entry.State.CURRENT
+        elif i > current_idx:
+            state = entry.State.FUTURE
+        else:
+            state = entry.State.PAST
+        entry.setup(entries[i].description, state, row_idx)
+        var idx = i
+        entry.clicked.connect(func(): _jump_to_history(idx))
+        list.add_child(entry)
+
+
+func _restore_state(state: Dictionary) -> void:
+    _restoring = true
+    _clear_canvas()
+    relationships = (
+        DiagramSerializer
+        . deserialize_diagram(
+            state,
+            diagram_world,
+            EntityScene,
+            RelationshipScene,
+            _on_entity_selected,
+        )
+    )
+    # Restore zoom/pan from current tab data (not from undo state)
+    diagram_world.scale = Vector2(zoom_level, zoom_level)
+    diagram_world.position = diagram_world.position  # keep current view
+    _restoring = false
+
+
 func _on_export_pressed() -> void:
     var json = DiagramSerializer.serialize_to_json(diagram_world, relationships)
     DisplayServer.clipboard_set(json)
@@ -516,7 +739,7 @@ func _on_import_pressed() -> void:
         return
     _save_current_tab()
     var title = _unique_title("Imported")
-    tabs.append({"title": title, "data": parsed})
+    tabs.append({"title": title, "data": parsed, "undo_manager": UndoManager.new()})
     active_tab = tabs.size() - 1
     _load_tab(active_tab)
     _sync_tab_bar()
@@ -592,54 +815,7 @@ func _make_entity(pos: Vector2, ename: String, attrs: Array[String], ids: Array[
 
 
 func _input(event: InputEvent) -> void:
-    if event is InputEventMouseButton and event.pressed:
-        var gpos = get_global_mouse_position()
-        if _is_over_ui(gpos):
-            return
-        if event.button_index == MOUSE_BUTTON_LEFT or event.button_index == MOUSE_BUTTON_RIGHT:
-            if not _is_over_entity(gpos) and _try_toggle_relationship_end(gpos, event.button_index):
-                get_viewport().set_input_as_handled()
-                return
-        if event.button_index == MOUSE_BUTTON_RIGHT:
-            if not _is_over_entity(gpos) and canvas.get_global_rect().has_point(gpos):
-                _place_entity(_screen_to_diagram(gpos))
-        elif event.button_index == MOUSE_BUTTON_LEFT:
-            if open_dialog.visible:
-                if not open_dialog.get_global_rect().has_point(gpos):
-                    open_dialog.visible = false
-            var rel = _get_relationship_at(gpos)
-            if rel:
-                if rel != selected_relationship:
-                    _select_relationship(rel)
-            elif not _is_over_entity(gpos):
-                _deselect()
-                _connection_start = null
-                _panning = true
-        elif event.button_index == MOUSE_BUTTON_WHEEL_UP:
-            if canvas.get_global_rect().has_point(gpos):
-                _apply_zoom(zoom_level + ZOOM_STEP, gpos)
-        elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-            if canvas.get_global_rect().has_point(gpos):
-                _apply_zoom(zoom_level - ZOOM_STEP, gpos)
-        elif event.button_index == MOUSE_BUTTON_MIDDLE:
-            if canvas.get_global_rect().has_point(gpos):
-                zoom_level = 1.0
-                diagram_world.scale = Vector2.ONE
-                diagram_world.position = canvas.size / 2.0
-                _mark_dirty()
-    elif event is InputEventMouseButton and not event.pressed:
-        if event.button_index == MOUSE_BUTTON_LEFT:
-            _panning = false
-    elif event is InputEventMouseMotion and _panning:
-        diagram_world.position += event.relative
-    elif event is InputEventKey and event.pressed:
-        if event.keycode == KEY_DELETE or event.keycode == KEY_BACKSPACE:
-            if selected_relationship:
-                _remove_relationship(selected_relationship)
-            elif selected_entity and is_instance_valid(selected_entity):
-                selected_entity.queue_free()
-                selected_entity = null
-                _mark_dirty()
+    _input_handler.handle_input(event)
 
 
 func _place_entity(pos: Vector2) -> void:
@@ -657,6 +833,8 @@ func _on_entity_selected(entity: Control) -> void:
             _connection_start = entity
         elif _connection_start != entity:
             _create_relationship(_connection_start, entity)
+            _connection_start.set_selected(false)
+            entity.set_selected(false)
             _connection_start = null
         return
     _connection_start = null
@@ -687,6 +865,7 @@ func _create_relationship(
     relationships.append(rel)
     rel.tree_exiting.connect(func(): relationships.erase(rel))
     _mark_dirty()
+    _checkpoint("Connect {e}%s{/e} - {e}%s{/e}" % [a.entity_name, b.entity_name])
 
 
 func _remove_relationship(rel: Node2D) -> void:
@@ -704,53 +883,7 @@ func _select_relationship(rel: Node2D) -> void:
 
 
 func _get_relationship_reading(rel: Node2D) -> String:
-    var name_a = rel.entity_a.entity_name if rel.entity_a.entity_name != "" else "(unnamed)"
-    var name_b = rel.entity_b.entity_name if rel.entity_b.entity_name != "" else "(unnamed)"
-    var text = (
-        "[b]Relationship[/b]: [color=#7ec8e3]%s[/color] - [color=#7ec8e3]%s[/color]\n\n"
-        % [name_a, name_b]
-    )
-    if rel.verb_a_to_b != "":
-        var card_b = "one or more " if rel.b_is_many else ""
-        text += (
-            "Each %s [color=#c3e88d]%s[/color] %s%s.\n"
-            % [
-                name_a,
-                rel.verb_a_to_b,
-                card_b,
-                name_b if not rel.b_is_many else _pluralize_static(name_b)
-            ]
-        )
-    if rel.verb_b_to_a != "":
-        var card_a = "one or more " if rel.a_is_many else ""
-        text += (
-            "Each %s [color=#c3e88d]%s[/color] %s%s.\n"
-            % [
-                name_b,
-                rel.verb_b_to_a,
-                card_a,
-                name_a if not rel.a_is_many else _pluralize_static(name_a)
-            ]
-        )
-    text += "\n[i]Click a verb label to edit it.[/i]"
-    return text
-
-
-static func _pluralize_static(word: String) -> String:
-    var lower = word.to_lower()
-    if (
-        lower.ends_with("s")
-        or lower.ends_with("sh")
-        or lower.ends_with("ch")
-        or lower.ends_with("x")
-        or lower.ends_with("z")
-    ):
-        return word + "es"
-    if lower.ends_with("y") and lower.length() > 1:
-        var before_y = lower.unicode_at(lower.length() - 2)
-        if before_y not in [97, 101, 105, 111, 117]:
-            return word.left(word.length() - 1) + "ies"
-    return word + "s"
+    return ReadingGenerator.relationship_reading(rel)
 
 
 func _deselect_relationship() -> void:
@@ -766,19 +899,35 @@ func _get_relationship_at(global_pos: Vector2) -> Node2D:
     return null
 
 
-func _try_toggle_relationship_end(global_pos: Vector2, button: int) -> bool:
+func _try_toggle_relationship_end(global_pos: Vector2, button: int) -> String:
     for rel in relationships:
-        if rel.handle_click(global_pos, button):
-            return true
-    return false
+        var desc = rel.handle_click(global_pos, button)
+        if desc != "":
+            return desc
+    return ""
 
 
 func _deselect() -> void:
     if selected_entity:
         selected_entity.set_selected(false)
         selected_entity = null
+    if _connection_start and is_instance_valid(_connection_start):
+        _connection_start.set_selected(false)
+        _connection_start = null
     _deselect_relationship()
     _release_focus()
+
+
+func _on_editing_started() -> void:
+    if _restoring:
+        return
+    if selected_entity and is_instance_valid(selected_entity):
+        selected_entity.set_selected(false)
+        selected_entity = null
+    if _connection_start and is_instance_valid(_connection_start):
+        _connection_start.set_selected(false)
+        _connection_start = null
+    _deselect_relationship()
 
 
 func _release_focus() -> void:
@@ -820,72 +969,38 @@ func _on_resize_handle_input(event: InputEvent) -> void:
         resize_handle.offset_left = new_width
         resize_handle.offset_right = new_width + 6.0
         canvas.offset_left = new_width + 6.0
+        (%ReadingToggle as Button).offset_left = new_width + 6.0
+        (%ReadingToggle as Button).offset_right = new_width + 30.0
         var spacer = tab_row.get_child(0)
         spacer.custom_minimum_size.x = new_width - 8.0
+
+
+func _on_history_resize_handle_input(event: InputEvent) -> void:
+    if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+        _resizing_history_panel = event.pressed
+    elif event is InputEventMouseMotion and _resizing_history_panel:
+        var vp_width = get_viewport_rect().size.x
+        var panel_width = vp_width - event.global_position.x
+        panel_width = clampf(panel_width, 120.0, vp_width * 0.4)
+        var panel = %HistoryPanel as PanelContainer
+        panel.offset_left = -panel_width
+        history_resize_handle.offset_left = -panel_width - 6.0
+        history_resize_handle.offset_right = -panel_width
+        canvas.offset_right = -panel_width - 6.0
+        (%HistoryToggle as Button).offset_left = -panel_width - 24.0
+        (%HistoryToggle as Button).offset_right = -panel_width
 
 
 func _on_arrange_pressed() -> void:
     var entities = _get_entities()
     if entities.size() < 2:
         return
-    # Reset view to origin centered
     zoom_level = 1.0
     diagram_world.scale = Vector2.ONE
     diagram_world.position = canvas.size / 2.0
-    var repulsion := 80000.0
-    var attraction := 0.01
-    var damping := 0.9
-    var min_dist := 50.0
-    var iterations := 1000
     var center = _screen_to_diagram(canvas.global_position + canvas.size / 2.0)
-    for _iter in range(iterations):
-        var forces: Array[Vector2] = []
-        forces.resize(entities.size())
-        for i in range(entities.size()):
-            forces[i] = Vector2.ZERO
-        for i in range(entities.size()):
-            for j in range(i + 1, entities.size()):
-                var rect_i = Rect2(entities[i].position, entities[i].size)
-                var rect_j = Rect2(entities[j].position, entities[j].size)
-                var pos_i = rect_i.get_center()
-                var pos_j = rect_j.get_center()
-                var diff = pos_i - pos_j
-                var gap_x = absf(diff.x) - (rect_i.size.x + rect_j.size.x) / 2.0
-                var gap_y = absf(diff.y) - (rect_i.size.y + rect_j.size.y) / 2.0
-                var gap = maxf(gap_x, gap_y)
-                var effective_dist = max(gap + min_dist, 10.0)
-                var force = diff.normalized() * (repulsion / (effective_dist * effective_dist))
-                if gap < 20.0:
-                    force *= 3.0
-                forces[i] += force
-                forces[j] -= force
-        for rel in relationships:
-            if not is_instance_valid(rel.entity_a) or not is_instance_valid(rel.entity_b):
-                continue
-            var idx_a = entities.find(rel.entity_a)
-            var idx_b = entities.find(rel.entity_b)
-            if idx_a == -1 or idx_b == -1:
-                continue
-            var pos_a = entities[idx_a].position + entities[idx_a].size / 2.0
-            var pos_b = entities[idx_b].position + entities[idx_b].size / 2.0
-            var diff = pos_b - pos_a
-            # Account for verb label width: maintain minimum distance
-            var label_width = maxf(rel._label_a_to_b.size.x, rel._label_b_to_a.size.x)
-            var min_link_dist = label_width + 150.0
-            var dist = diff.length()
-            if dist < min_link_dist:
-                # Push apart if too close for labels
-                var push = diff.normalized() * (min_link_dist - dist) * 0.01
-                forces[idx_a] -= push
-                forces[idx_b] += push
-            else:
-                forces[idx_a] += diff * attraction
-                forces[idx_b] -= diff * attraction
-        for i in range(entities.size()):
-            var pos_i = entities[i].position + entities[i].size / 2.0
-            forces[i] += (center - pos_i) * 0.001
-        for i in range(entities.size()):
-            entities[i].position += forces[i] * damping
+    LayoutEngine.arrange(entities, relationships, center)
+    _checkpoint("Arrange layout")
 
 
 func _get_entities() -> Array[Control]:

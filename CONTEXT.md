@@ -344,3 +344,18 @@ gdformat scripts/*.gd
 # Zip for distribution
 zip -r lds-diagram-tool.zip . -x "./Godot_v4.7*" -x "./export/*" -x "./.godot/*" -x "./test_screenshot.*" -x "./test_frame.*" -x "./core.*" -x "./.gitignore"
 ```
+
+## Deploy to GitHub Pages
+
+Only do this when explicitly asked. Copies the WASM export into the sibling `drautb.github.io` repo, commits, and pushes.
+
+```bash
+# 1. Copy export files to the GitHub Pages repo
+cp -r export/* /local/home/drautb/GitHub/drautb/drautb.github.io/random/logical-data-structures/
+
+# 2. Commit and push from the GitHub Pages repo
+cd /local/home/drautb/GitHub/drautb/drautb.github.io
+git add random/logical-data-structures/
+git commit -m "Update logical data structures diagram tool"
+git push
+```

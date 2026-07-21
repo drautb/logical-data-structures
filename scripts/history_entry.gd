@@ -30,11 +30,11 @@ func setup(description: String, state: State, row_index: int) -> void:
     var desc = _colorize(description)
     match state:
         State.CURRENT:
-            label.append_text("> %s" % desc)
+            label.append_text("\u25b8 %s" % desc)
         State.FUTURE:
-            label.append_text("[color=#666666]%s[/color]" % desc)
+            label.append_text("[color=#666666]  %s[/color]" % desc)
         State.PAST:
-            label.append_text(desc)
+            label.append_text("  %s" % desc)
     mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 
 

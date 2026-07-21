@@ -3,7 +3,7 @@
 	<head>
 		<meta charset="utf-8">
 		<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
-		<title>$GODOT_PROJECT_NAME</title>
+		<title>Logical Data Structures</title>
 		<style>
 html, body, #canvas {
 	margin: 0;
@@ -127,6 +127,14 @@ const engine = new Engine(GODOT_CONFIG);
 		}, displayFailureNotice);
 	}
 }());
+		</script>
+		<script>
+			// Prevent browser from handling Tab key — let Godot handle it
+			document.addEventListener('keydown', function(e) {
+				if (e.key === 'Tab') {
+					e.preventDefault();
+				}
+			});
 		</script>
 	</body>
 </html>

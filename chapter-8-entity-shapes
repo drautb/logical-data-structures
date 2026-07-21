@@ -1,0 +1,10 @@
+There are 8 total entity shapes described in Chapter 8 of the book:
+
+1. Common Independent Entity - The identifier includes no links. The entity includes at least one attribute that contributes to the identifier, and at least one attribute that does not.
+2. Lonely-Attribute Independent Entity - The identifier includes no links. The entity includes only one attribute, and that attribute constitutes the entity's identifier.
+3. Aggregate Independent Entity - The identifier includes no link. The entity includes two or more attributes, and every attribute contributes to the identifier.
+4. Dependent Entity - The identifer includes exactly one link and one or more attributes. The link that contributes to the identifier is the degree-one link of a one-many relationship.
+5. Intersection Entity - The identifer includes more than one link and zero or more attributes. The links are degree-one links of one-many relationships.
+6. Subordinate Entity - The identifier include exactly one link and zero attributes. The link is part of a one-one relationship.
+7. One-Many Collection Entity - The identifier includes exactly one descriptor, a degree-many link. The degree-many link contributing to the identifier is part of a one-many relationship.
+8. Many-Many Collection Entity - The identifier includes exactly one descriptor, a degree-many link. The degree-many link contributing to the identifier is part of a many-many relationship.

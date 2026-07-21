@@ -2,6 +2,7 @@ extends Control
 
 const EntityScene = preload("res://scenes/entity.tscn")
 const RelationshipScene = preload("res://scenes/relationship.tscn")
+const NoteScene = preload("res://scenes/note.tscn")
 const HistoryEntryScene = preload("res://scenes/history_entry.tscn")
 const DiagramSerializer = preload("res://scripts/diagram_serializer.gd")
 
@@ -12,6 +13,7 @@ const DiagramSerializer = preload("res://scripts/diagram_serializer.gd")
 @onready var controls_label: RichTextLabel = %ControlsLabel
 @onready var resize_handle: Control = %ResizeHandle
 @onready var history_resize_handle: Control = %HistoryResizeHandle
+@onready var sample_data_panel: PanelContainer = %SampleDataPanel
 @onready var arrange_button: Button = %ArrangeButton
 @onready var tab_row: HBoxContainer = %TabRow
 @onready var tab_bar: TabBar = %TabBar
@@ -24,6 +26,7 @@ const DiagramSerializer = preload("res://scripts/diagram_serializer.gd")
 
 var selected_entity: Control = null
 var selected_relationship: Node2D = null
+var selected_note: Control = null
 var _connection_start: Control = null
 var relationships: Array[Node2D] = []
 var _resizing_panel: bool = false
@@ -77,6 +80,7 @@ func _apply_zoom(new_zoom: float, center: Vector2) -> void:
         local_center - (local_center - diagram_world.position) * (zoom_level / old_zoom)
     )
     diagram_world.scale = Vector2(zoom_level, zoom_level)
+    canvas.queue_redraw()
     _mark_dirty()
 
 
@@ -126,6 +130,26 @@ func _ready() -> void:
     _input_handler = InputHandler.new(self)
     resize_handle.gui_input.connect(_on_resize_handle_input)
     history_resize_handle.gui_input.connect(_on_history_resize_handle_input)
+    _setup_toolbar()
+    _setup_tabs()
+    _setup_open_dialog()
+    _ensure_save_dir()
+    controls_label.text = CONTROLS_TEXT.strip_edges()
+    _auto_save_timer = -5.0
+    canvas.draw.connect(_draw_canvas)
+    EventBus.editing_started.connect(_on_editing_started)
+    EventBus.diagram_changed.connect(_mark_dirty)
+    EventBus.checkpoint_requested.connect(_checkpoint)
+    EventBus.entity_renamed.connect(_on_entity_renamed)
+    EventBus.attribute_renamed.connect(_on_attribute_renamed)
+    _load_workspace()
+    if sample_data_panel.visible:
+        var panel_height = -sample_data_panel.offset_top
+        _apply_bottom_offset(panel_height)
+    canvas.queue_redraw()
+
+
+func _setup_toolbar() -> void:
     new_tab_button.pressed.connect(_on_new_tab)
     new_tab_button.add_theme_color_override("font_color", Color.LIGHT_GREEN)
     new_tab_button.add_theme_color_override("font_hover_color", Color.GREEN)
@@ -144,8 +168,7 @@ func _ready() -> void:
     new_tab_button.add_theme_stylebox_override("hover", compact_style)
     new_tab_button.add_theme_stylebox_override("pressed", compact_style)
     open_button.pressed.connect(_on_open_pressed)
-    var save_button: Button = %SaveButton
-    save_button.pressed.connect(_on_save_pressed)
+    (%SaveButton as Button).pressed.connect(_on_save_pressed)
     export_button.pressed.connect(_on_export_pressed)
     import_button.pressed.connect(_on_import_pressed)
     arrange_button.pressed.connect(_on_arrange_pressed)
@@ -153,19 +176,29 @@ func _ready() -> void:
     (%RedoButton as Button).pressed.connect(_redo)
     (%HistoryToggle as Button).pressed.connect(_toggle_history_panel)
     (%ReadingToggle as Button).pressed.connect(_toggle_reading_panel)
+    (%SampleDataToggle as Button).pressed.connect(_toggle_sample_data_panel)
+    sample_data_panel.resizing.connect(_on_sample_panel_resize)
     var show_zones_check: CheckBox = %ShowZonesCheck
-    show_zones_check.toggled.connect(func(on): show_zones = on)
+    show_zones_check.toggled.connect(
+        func(on):
+            show_zones = on
+            _redraw_all_relationships()
+    )
     var show_verbs_check: CheckBox = %ShowVerbsCheck
-    show_verbs_check.toggled.connect(func(on): show_verb_labels = on)
-    var ui_scale_down: Button = %UIScaleDown
-    var ui_scale_up: Button = %UIScaleUp
-    ui_scale_down.pressed.connect(func(): _set_ui_scale(ui_scale - 0.125))
-    ui_scale_up.pressed.connect(func(): _set_ui_scale(ui_scale + 0.125))
+    show_verbs_check.toggled.connect(
+        func(on):
+            show_verb_labels = on
+            _redraw_all_relationships()
+    )
+    (%UIScaleDown as Button).pressed.connect(func(): _set_ui_scale(ui_scale - 0.125))
+    (%UIScaleUp as Button).pressed.connect(func(): _set_ui_scale(ui_scale + 0.125))
     (%UIScale100 as Button).pressed.connect(func(): _set_ui_scale(1.0))
     (%UIScale200 as Button).pressed.connect(func(): _set_ui_scale(2.0))
+
+
+func _setup_tabs() -> void:
     tab_bar.tab_close_pressed.connect(_on_tab_close_pressed)
     tab_bar.tab_clicked.connect(_on_tab_clicked)
-    # Style the active tab to match the canvas background
     var active_style = StyleBoxFlat.new()
     active_style.bg_color = Color(0.3, 0.3, 0.3, 1)
     active_style.content_margin_left = 8.0
@@ -175,7 +208,6 @@ func _ready() -> void:
     active_style.corner_radius_top_left = 4
     active_style.corner_radius_top_right = 4
     tab_bar.add_theme_stylebox_override("tab_selected", active_style)
-    # Red close icon for tabs
     var close_img = Image.create(8, 8, false, Image.FORMAT_RGBA8)
     close_img.fill(Color.TRANSPARENT)
     var red = Color.INDIAN_RED
@@ -184,8 +216,15 @@ func _ready() -> void:
         close_img.set_pixel(7 - i, i, red)
     var close_tex = ImageTexture.create_from_image(close_img)
     tab_bar.add_theme_icon_override("close", close_tex)
+    var spacer = Control.new()
+    spacer.name = "TabSpacer"
+    spacer.custom_minimum_size = Vector2(392, 0)
+    tab_row.add_child(spacer)
+    tab_row.move_child(spacer, 0)
+
+
+func _setup_open_dialog() -> void:
     open_dialog.visible = false
-    # Style the open dialog to stand out
     var dialog_style = StyleBoxFlat.new()
     dialog_style.bg_color = Color(0.12, 0.12, 0.14, 1)
     dialog_style.border_width_left = 1
@@ -200,27 +239,14 @@ func _ready() -> void:
     dialog_style.shadow_color = Color(0, 0, 0, 0.4)
     dialog_style.shadow_size = 6
     open_dialog.add_theme_stylebox_override("panel", dialog_style)
-    # Add tab indent spacer
-    var spacer = Control.new()
-    spacer.name = "TabSpacer"
-    spacer.custom_minimum_size = Vector2(392, 0)
-    tab_row.add_child(spacer)
-    tab_row.move_child(spacer, 0)
-    _ensure_save_dir()
-    controls_label.text = CONTROLS_TEXT.strip_edges()
-    _auto_save_timer = -5.0  # Delay first auto-save to avoid overwriting just-loaded data
-    canvas.draw.connect(_draw_canvas)
-    EventBus.editing_started.connect(_on_editing_started)
-    EventBus.diagram_changed.connect(_mark_dirty)
-    EventBus.checkpoint_requested.connect(_checkpoint)
-    _load_workspace()
 
 
 const CONTROLS_TEXT := """
 
 [b]Controls[/b]
 [ul]Right-click canvas - new entity
-Drag handle - move entity
+Ctrl+right-click canvas - new note
+Drag handle - move entity/note
 Shift+click two entities - connect
 Left-click line end - toggle many (crow's foot)
 Right-click line end - toggle identifier (bar)
@@ -231,27 +257,15 @@ Middle-click - reset zoom
 Click entity x - delete entity[/ul]"""
 
 var _last_hovered_entity: Control = null
+var _last_hovered_rel: Node2D = null
 
 
 func _process(delta: float) -> void:
-    canvas.queue_redraw()
-    var gpos = get_global_mouse_position()
-    var hovered = _get_entity_at(gpos)
-    if hovered and is_instance_valid(hovered):
-        if hovered != _last_hovered_entity:
-            _last_hovered_entity = hovered
-            reading_label.text = hovered.get_reading(relationships)
-    else:
-        _last_hovered_entity = null
-        var hovered_rel = _get_relationship_at(gpos)
-        if hovered_rel:
-            reading_label.text = _get_relationship_reading(hovered_rel)
-        elif selected_relationship and is_instance_valid(selected_relationship):
-            reading_label.text = _get_relationship_reading(selected_relationship)
-        elif selected_entity and is_instance_valid(selected_entity):
-            reading_label.text = selected_entity.get_reading(relationships)
-        else:
-            reading_label.text = "Hover over an entity to see its reading."
+    # Only redraw canvas when panning/zooming (axis lines need updating)
+    if _panning:
+        canvas.queue_redraw()
+    # Auto-save
+    _auto_save_timer += delta
     # Auto-save
     _auto_save_timer += delta
     if _auto_save_timer >= AUTO_SAVE_INTERVAL:
@@ -259,6 +273,33 @@ func _process(delta: float) -> void:
         _save_current_tab()
         _has_unsaved_changes = false
         (%SaveButton as Button).disabled = true
+
+
+func _update_hover(gpos: Vector2) -> void:
+    var hovered = _get_entity_at(gpos)
+    if hovered and is_instance_valid(hovered):
+        if hovered != _last_hovered_entity:
+            _last_hovered_entity = hovered
+            _last_hovered_rel = null
+            reading_label.text = hovered.get_reading(relationships)
+    else:
+        var was_over_entity = _last_hovered_entity != null
+        if _last_hovered_entity:
+            _last_hovered_entity = null
+        var hovered_rel = _get_relationship_at(gpos)
+        if hovered_rel:
+            if hovered_rel != _last_hovered_rel:
+                _last_hovered_rel = hovered_rel
+                reading_label.text = _get_relationship_reading(hovered_rel)
+        else:
+            if _last_hovered_rel or was_over_entity:
+                _last_hovered_rel = null
+                if selected_relationship and is_instance_valid(selected_relationship):
+                    reading_label.text = _get_relationship_reading(selected_relationship)
+                elif selected_entity and is_instance_valid(selected_entity):
+                    reading_label.text = selected_entity.get_reading(relationships)
+                else:
+                    reading_label.text = "Hover over an entity to see its reading."
 
 
 # ============ TAB MANAGEMENT ============
@@ -379,6 +420,7 @@ func _save_current_tab() -> void:
     data["zoom"] = zoom_level
     data["pan_x"] = diagram_world.position.x
     data["pan_y"] = diagram_world.position.y
+    data["sample_data"] = _get_all_sample_data()
     tabs[active_tab].data = data
     var json = JSON.stringify(data, "  ")
     var path = SAVE_DIR + tabs[active_tab].title + ".json"
@@ -411,22 +453,29 @@ func _load_tab(index: int) -> void:
                 EntityScene,
                 RelationshipScene,
                 _on_entity_selected,
+                NoteScene,
+                _on_note_selected,
             )
         )
         zoom_level = data.get("zoom", 1.0)
         diagram_world.scale = Vector2(zoom_level, zoom_level)
         diagram_world.position = Vector2(data.get("pan_x", 0.0), data.get("pan_y", 0.0))
+        # Load sample data into tab state
+        if data.has("sample_data"):
+            tabs[index]["sample_data"] = data["sample_data"]
     # Save initial state if undo history is empty
     var um = tabs[index].get("undo_manager") as UndoManager
     if um and um.get_entries().is_empty():
         var state = DiagramSerializer.serialize_diagram(diagram_world, relationships)
         um.checkpoint(state, "Initial state")
     _update_undo_ui()
+    _validate_names()
 
 
 func _clear_canvas() -> void:
     selected_entity = null
     selected_relationship = null
+    selected_note = null
     _connection_start = null
     relationships.clear()
     var children = diagram_world.get_children()
@@ -479,6 +528,16 @@ func _load_workspace() -> void:
     if tabs.is_empty():
         _create_sample_tab()
     else:
+        # Always reset the Sample tab to the default diagram
+        for i in range(tabs.size()):
+            if tabs[i].title == "Sample":
+                tabs[i].data = {}
+                active_tab = i
+                _load_tab(i)
+                _clear_canvas()
+                _create_sample_diagram()
+                _save_current_tab()
+                break
         active_tab = clampi(active_tab, 0, tabs.size() - 1)
         _load_tab(active_tab)
     _sync_tab_bar()
@@ -599,6 +658,7 @@ func _do_checkpoint(description: String) -> void:
                 return
         um.checkpoint(state, description)
         _update_undo_ui()
+    _validate_names()
 
 
 func _undo() -> void:
@@ -648,7 +708,7 @@ func _toggle_history_panel() -> void:
     var panel = %HistoryPanel as PanelContainer
     panel.visible = not panel.visible
     var toggle = %HistoryToggle as Button
-    toggle.text = ">" if panel.visible else "<"
+    toggle.text = "\u25b6" if panel.visible else "\u25c0"
     if panel.visible:
         var panel_width = -panel.offset_left  # offset_left is negative
         canvas.offset_right = panel.offset_left - 6.0
@@ -669,7 +729,7 @@ func _toggle_reading_panel() -> void:
     var visible = reading_panel.visible
     reading_panel.visible = not visible
     resize_handle.visible = not visible
-    (%ReadingToggle as Button).text = "<" if reading_panel.visible else ">"
+    (%ReadingToggle as Button).text = "\u25c0" if reading_panel.visible else "\u25b6"
     if reading_panel.visible:
         canvas.offset_left = reading_panel.offset_right + 6.0
         (%ReadingToggle as Button).offset_left = reading_panel.offset_right + 6.0
@@ -678,6 +738,111 @@ func _toggle_reading_panel() -> void:
         canvas.offset_left = 0.0
         (%ReadingToggle as Button).offset_left = 0.0
         (%ReadingToggle as Button).offset_right = 24.0
+
+
+func _toggle_sample_data_panel() -> void:
+    sample_data_panel.visible = not sample_data_panel.visible
+    var toggle = %SampleDataToggle as Button
+    if sample_data_panel.visible:
+        toggle.text = "\u25bc Data"
+        var panel_height = -sample_data_panel.offset_top
+        _apply_bottom_offset(panel_height)
+        _update_sample_data_panel()
+    else:
+        toggle.text = "\u25b2 Data"
+        _apply_bottom_offset(0.0)
+
+
+func _on_sample_panel_resize(new_height: float) -> void:
+    sample_data_panel.offset_top = -new_height
+    _apply_bottom_offset(new_height)
+
+
+func _apply_bottom_offset(height: float) -> void:
+    canvas.offset_bottom = -height
+    reading_panel.offset_bottom = -height
+    (%HistoryPanel as PanelContainer).offset_bottom = -height
+    resize_handle.offset_bottom = -height
+    history_resize_handle.offset_bottom = -height
+    var toggle = %SampleDataToggle as Button
+    toggle.offset_top = -height - 26.0
+    toggle.offset_bottom = -height
+
+
+func _update_sample_data_panel() -> void:
+    if not sample_data_panel.visible:
+        return
+    # Save current entity's data before switching
+    _save_sample_data_for_entity()
+    if selected_entity and is_instance_valid(selected_entity):
+        sample_data_panel.set_context(selected_entity, relationships)
+        _load_sample_data_for_entity()
+    else:
+        sample_data_panel.set_context(null, relationships)
+
+
+func _save_sample_data_for_entity() -> void:
+    if not sample_data_panel._selected_entity:
+        return
+    var ename = sample_data_panel._selected_entity.entity_name
+    if ename == "":
+        return
+    var data = sample_data_panel.get_sample_data()
+    if not tabs[active_tab].has("sample_data"):
+        tabs[active_tab]["sample_data"] = {}
+    tabs[active_tab]["sample_data"][ename] = data
+
+
+func _load_sample_data_for_entity() -> void:
+    if not selected_entity or selected_entity.entity_name == "":
+        return
+    var sd = tabs[active_tab].get("sample_data", {})
+    var data = sd.get(selected_entity.entity_name, [])
+    if not data.is_empty():
+        sample_data_panel.set_sample_data(data)
+
+
+func _get_all_sample_data() -> Dictionary:
+    # Save current before serializing
+    _save_sample_data_for_entity()
+    return tabs[active_tab].get("sample_data", {})
+
+
+func _on_entity_renamed(old_name: String, new_name: String) -> void:
+    if active_tab < 0 or active_tab >= tabs.size():
+        return
+    var sd = tabs[active_tab].get("sample_data", {})
+    # Update top-level key (data stored under entity name)
+    if old_name in sd:
+        sd[new_name] = sd[old_name]
+        sd.erase(old_name)
+    # Update keys inside all entities' row data (references as related entity)
+    for ename in sd:
+        var rows = sd[ename]
+        for i in range(rows.size()):
+            if rows[i] is Dictionary:
+                var updated: Dictionary = {}
+                for key in rows[i]:
+                    var new_key = key
+                    if key.begins_with(old_name + "."):
+                        new_key = new_name + key.substr(old_name.length())
+                    updated[new_key] = rows[i][key]
+                rows[i] = updated
+
+
+func _on_attribute_renamed(ename: String, old_attr: String, new_attr: String) -> void:
+    if active_tab < 0 or active_tab >= tabs.size():
+        return
+    var sd = tabs[active_tab].get("sample_data", {})
+    var old_key = ename + "." + old_attr
+    var new_key = ename + "." + new_attr
+    # Update keys in all entities' row data that reference this attribute
+    for entity_name in sd:
+        var rows = sd[entity_name]
+        for i in range(rows.size()):
+            if rows[i] is Dictionary and old_key in rows[i]:
+                rows[i][new_key] = rows[i][old_key]
+                rows[i].erase(old_key)
 
 
 func _refresh_history_panel() -> void:
@@ -717,12 +882,15 @@ func _restore_state(state: Dictionary) -> void:
             EntityScene,
             RelationshipScene,
             _on_entity_selected,
+            NoteScene,
+            _on_note_selected,
         )
     )
     # Restore zoom/pan from current tab data (not from undo state)
     diagram_world.scale = Vector2(zoom_level, zoom_level)
     diagram_world.position = diagram_world.position  # keep current view
     _restoring = false
+    _validate_names()
 
 
 func _on_export_pressed() -> void:
@@ -771,8 +939,8 @@ func _create_sample_diagram() -> void:
     var line_item = _make_entity(
         Vector2(400, 450),
         "Line Item",
-        ["quantity", "unit price"] as Array[String],
-        [false, false] as Array[bool],
+        ["line number", "quantity", "unit price"] as Array[String],
+        [true, false, false] as Array[bool],
     )
     var address = _make_entity(
         Vector2(50, 450),
@@ -781,19 +949,19 @@ func _create_sample_diagram() -> void:
         [true, false, false, false, false] as Array[bool],
     )
     # Horizontal line: Customer -> Order
-    _create_relationship(customer, order, false, true, false, true)
+    _create_relationship(customer, order, false, 2, 1, true)
     relationships[-1].verb_a_to_b = "places"
     relationships[-1].verb_b_to_a = "is placed by"
     # Horizontal line: Order -> Product
-    _create_relationship(order, product, false, true, false, true)
+    _create_relationship(order, product, false, 2, 1, false)
     relationships[-1].verb_a_to_b = "contains"
     relationships[-1].verb_b_to_a = "appears in"
     # Vertical line: Order -> Line Item
-    _create_relationship(order, line_item, false, true, false, true)
+    _create_relationship(order, line_item, false, 2, 1, true)
     relationships[-1].verb_a_to_b = "includes"
     relationships[-1].verb_b_to_a = "belongs to"
     # Vertical line: Customer -> Address
-    _create_relationship(customer, address, false, true, false, false)
+    _create_relationship(customer, address, false, 2, 1, false)
     relationships[-1].verb_a_to_b = "lives at"
     relationships[-1].verb_b_to_a = "houses"
 
@@ -814,8 +982,18 @@ func _make_entity(pos: Vector2, ename: String, attrs: Array[String], ids: Array[
 # ============ INPUT ============
 
 
+func _unhandled_input(event: InputEvent) -> void:
+    # Key events go through _unhandled so focused LineEdits block them naturally
+    if event is InputEventKey:
+        _input_handler.handle_input(event)
+
+
 func _input(event: InputEvent) -> void:
-    _input_handler.handle_input(event)
+    # Mouse events need _input for panning/zoom to work regardless of focus
+    if event is InputEventMouseMotion or event is InputEventMouseButton:
+        _input_handler.handle_input(event)
+    if event is InputEventMouseMotion:
+        _update_hover(get_global_mouse_position())
 
 
 func _place_entity(pos: Vector2) -> void:
@@ -826,12 +1004,34 @@ func _place_entity(pos: Vector2) -> void:
     _mark_dirty()
 
 
+func _place_note(pos: Vector2) -> void:
+    var note = NoteScene.instantiate()
+    note.position = pos
+    note.selected.connect(_on_note_selected)
+    diagram_world.add_child(note)
+    _mark_dirty()
+
+
+func _on_note_selected(note: Control) -> void:
+    _deselect_relationship()
+    _connection_start = null
+    if selected_entity and is_instance_valid(selected_entity):
+        selected_entity.set_selected(false)
+        selected_entity = null
+    if selected_note and selected_note != note:
+        selected_note.set_selected(false)
+    selected_note = note
+
+
 func _on_entity_selected(entity: Control) -> void:
     _deselect_relationship()
+    if selected_note and is_instance_valid(selected_note):
+        selected_note.set_selected(false)
+        selected_note = null
     if Input.is_key_pressed(KEY_SHIFT):
         if _connection_start == null:
             _connection_start = entity
-        elif _connection_start != entity:
+        else:
             _create_relationship(_connection_start, entity)
             _connection_start.set_selected(false)
             entity.set_selected(false)
@@ -841,36 +1041,38 @@ func _on_entity_selected(entity: Control) -> void:
     if selected_entity and selected_entity != entity:
         selected_entity.set_selected(false)
     selected_entity = entity
+    _update_sample_data_panel()
 
 
 func _create_relationship(
     a: Control,
     b: Control,
     a_mandatory: bool = false,
-    b_many: bool = false,
-    a_many: bool = false,
+    b_many: int = 0,
+    a_many: int = 0,
     b_mandatory: bool = false,
 ) -> void:
-    for rel in relationships:
-        if (rel.entity_a == a and rel.entity_b == b) or (rel.entity_a == b and rel.entity_b == a):
-            return
     var rel = RelationshipScene.instantiate()
     rel.setup(a, b)
     rel.a_is_mandatory = a_mandatory
-    rel.a_is_many = a_many
+    rel.a_cardinality = a_many
     rel.b_is_mandatory = b_mandatory
-    rel.b_is_many = b_many
+    rel.b_cardinality = b_many
     diagram_world.add_child(rel)
     diagram_world.move_child(rel, 0)
     relationships.append(rel)
     rel.tree_exiting.connect(func(): relationships.erase(rel))
+    rel._redraw_siblings()
     _mark_dirty()
     _checkpoint("Connect {e}%s{/e} - {e}%s{/e}" % [a.entity_name, b.entity_name])
 
 
 func _remove_relationship(rel: Node2D) -> void:
+    rel._redraw_siblings()
+    relationships.erase(rel)
     selected_relationship = null
-    rel.queue_free()
+    rel.get_parent().remove_child(rel)
+    rel.free()
 
 
 func _select_relationship(rel: Node2D) -> void:
@@ -903,6 +1105,7 @@ func _try_toggle_relationship_end(global_pos: Vector2, button: int) -> String:
     for rel in relationships:
         var desc = rel.handle_click(global_pos, button)
         if desc != "":
+            rel.queue_redraw()
             return desc
     return ""
 
@@ -911,6 +1114,9 @@ func _deselect() -> void:
     if selected_entity:
         selected_entity.set_selected(false)
         selected_entity = null
+    if selected_note:
+        selected_note.set_selected(false)
+        selected_note = null
     if _connection_start and is_instance_valid(_connection_start):
         _connection_start.set_selected(false)
         _connection_start = null
@@ -924,6 +1130,9 @@ func _on_editing_started() -> void:
     if selected_entity and is_instance_valid(selected_entity):
         selected_entity.set_selected(false)
         selected_entity = null
+    if selected_note and is_instance_valid(selected_note):
+        selected_note.set_selected(false)
+        selected_note = null
     if _connection_start and is_instance_valid(_connection_start):
         _connection_start.set_selected(false)
         _connection_start = null
@@ -942,13 +1151,30 @@ func _is_over_entity(global_pos: Vector2) -> bool:
 
 func _get_entity_at(global_pos: Vector2) -> Control:
     for child in diagram_world.get_children():
-        if child is PanelContainer and child.get_global_rect().has_point(global_pos):
+        if (
+            child is PanelContainer
+            and not ("note_text" in child)
+            and child.get_global_rect().has_point(global_pos)
+        ):
             return child
     return null
 
 
+func _is_over_note(global_pos: Vector2) -> bool:
+    for child in diagram_world.get_children():
+        if (
+            child is PanelContainer
+            and "note_text" in child
+            and child.get_global_rect().has_point(global_pos)
+        ):
+            return true
+    return false
+
+
 func _is_over_ui(global_pos: Vector2) -> bool:
     if reading_panel.get_global_rect().has_point(global_pos):
+        return true
+    if sample_data_panel.visible and sample_data_panel.get_global_rect().has_point(global_pos):
         return true
     if arrange_button.get_global_rect().has_point(global_pos):
         return true
@@ -1006,6 +1232,36 @@ func _on_arrange_pressed() -> void:
 func _get_entities() -> Array[Control]:
     var entities: Array[Control] = []
     for child in diagram_world.get_children():
-        if child is PanelContainer:
+        if child is PanelContainer and not ("note_text" in child):
             entities.append(child)
     return entities
+
+
+func _redraw_all_relationships() -> void:
+    for rel in relationships:
+        if is_instance_valid(rel):
+            rel.queue_redraw()
+            rel._update_label_positions()
+
+
+func _validate_names() -> void:
+    ## Scan all entity and attribute names, highlight duplicates.
+    var entities = _get_entities()
+    # Count occurrences of each name (case-insensitive)
+    var name_counts: Dictionary = {}
+    for entity in entities:
+        if entity.entity_name != "":
+            var key = entity.entity_name.to_lower()
+            name_counts[key] = name_counts.get(key, 0) + 1
+        for attr in entity.attributes:
+            if attr != "":
+                var key = attr.to_lower()
+                name_counts[key] = name_counts.get(key, 0) + 1
+    # Build set of lowercase names that appear more than once
+    var duplicates: Dictionary = {}
+    for n in name_counts:
+        if name_counts[n] > 1:
+            duplicates[n] = true
+    # Apply highlighting to each entity
+    for entity in entities:
+        entity.highlight_duplicates(duplicates)

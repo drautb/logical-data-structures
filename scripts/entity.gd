@@ -40,6 +40,8 @@ func _ready() -> void:
                     EventBus.checkpoint_requested.emit(
                         "Rename {e}%s{/e} to {e}%s{/e}" % [_old_name[0], entity_name]
                     )
+                if _old_name[0] != "" and entity_name != "":
+                    EventBus.entity_renamed.emit(_old_name[0], entity_name)
     )
     _style_lineedit(name_edit)
     add_attr_button.add_theme_color_override("font_color", Color.LIGHT_GREEN)
@@ -132,6 +134,8 @@ func _rebuild_attrs() -> void:
                         EventBus.checkpoint_requested.emit(
                             "Edit {a}%s{/a} to {a}%s{/a}" % [old_val[0], val]
                         )
+                    if old_val[0] != "" and val != "":
+                        EventBus.attribute_renamed.emit(entity_name, old_val[0], val)
         )
     _rebuilding = false
 
@@ -207,7 +211,11 @@ func set_selected(value: bool) -> void:
 
 
 func get_reading(rels: Array[Node2D] = []) -> String:
-    return ReadingGenerator.entity_reading(self, rels)
+    var reading = ReadingGenerator.entity_reading(self, rels)
+    var shape = ReadingGenerator.entity_shape(self, rels)
+    if shape != "":
+        reading += "\n\n[color=#aaaaaa]Shape: [/color][color=#b39ddb]%s[/color]" % shape
+    return reading
 
 
 func serialize() -> Dictionary:
@@ -231,3 +239,39 @@ func deserialize(data: Dictionary) -> void:
     is_identifier.assign(ids)
     name_edit.text = entity_name
     _rebuild_attrs()
+
+
+func highlight_duplicates(duplicate_names: Dictionary) -> void:
+    ## Applies or removes error highlighting on name/attribute fields.
+    ## duplicate_names is a set (Dictionary with name -> true) of names that appear more than once.
+    var error_style = StyleBoxFlat.new()
+    error_style.bg_color = Color(0.6, 0.15, 0.15, 0.4)
+    error_style.content_margin_left = 4.0
+    error_style.content_margin_right = 4.0
+    error_style.content_margin_top = 2.0
+    error_style.content_margin_bottom = 2.0
+    error_style.corner_radius_top_left = 2
+    error_style.corner_radius_top_right = 2
+    error_style.corner_radius_bottom_right = 2
+    error_style.corner_radius_bottom_left = 2
+    # Check entity name
+    if entity_name != "" and entity_name.to_lower() in duplicate_names:
+        name_edit.add_theme_stylebox_override("normal", error_style)
+        name_edit.tooltip_text = (
+            "Duplicate name: '%s' is used elsewhere in the diagram" % entity_name
+        )
+    else:
+        name_edit.add_theme_stylebox_override("normal", FLAT_LINEEDIT)
+        name_edit.tooltip_text = ""
+    # Check attribute names
+    for row in attr_container.get_children():
+        if not is_instance_valid(row):
+            continue
+        var le = row.line_edit as LineEdit
+        var attr_text = le.text
+        if attr_text != "" and attr_text.to_lower() in duplicate_names:
+            le.add_theme_stylebox_override("normal", error_style)
+            le.tooltip_text = "Duplicate name: '%s' is used elsewhere in the diagram" % attr_text
+        else:
+            le.add_theme_stylebox_override("normal", FLAT_LINEEDIT)
+            le.tooltip_text = ""

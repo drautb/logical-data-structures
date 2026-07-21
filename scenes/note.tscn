@@ -1,0 +1,49 @@
+[gd_scene load_steps=2 format=3 uid="uid://note001"]
+
+[ext_resource type="Script" path="res://scripts/note.gd" id="1"]
+
+[node name="Note" type="PanelContainer"]
+script = ExtResource("1")
+mouse_filter = 0
+
+[node name="VBox" type="VBoxContainer" parent="."]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 0
+
+[node name="DragHandle" type="PanelContainer" parent="VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(0, 20)
+mouse_filter = 0
+
+[node name="HBox" type="HBoxContainer" parent="VBox/DragHandle"]
+layout_mode = 2
+mouse_filter = 2
+
+[node name="HandleLabel" type="Label" parent="VBox/DragHandle/HBox"]
+layout_mode = 2
+mouse_filter = 2
+text = "📝"
+vertical_alignment = 1
+
+[node name="Spacer" type="Control" parent="VBox/DragHandle/HBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+[node name="Content" type="MarginContainer" parent="VBox"]
+layout_mode = 2
+mouse_filter = 2
+size_flags_vertical = 3
+theme_override_constants/margin_left = 6
+theme_override_constants/margin_right = 6
+theme_override_constants/margin_top = 4
+theme_override_constants/margin_bottom = 4
+
+[node name="TextEdit" type="TextEdit" parent="VBox/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+placeholder_text = "Type a note..."
+wrap_mode = 1

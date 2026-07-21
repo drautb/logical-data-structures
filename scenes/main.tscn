@@ -1,6 +1,7 @@
-[gd_scene load_steps=2 format=3 uid="uid://main001"]
+[gd_scene load_steps=3 format=3 uid="uid://main001"]
 
 [ext_resource type="Script" path="res://scripts/main.gd" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/sample_data_panel.tscn" id="2"]
 
 [node name="Main" type="Control"]
 layout_mode = 3
@@ -36,23 +37,23 @@ theme_override_constants/separation = 8
 [node name="OpenButton" type="Button" parent="TopBarBg/Margin/VBox/TopBar"]
 unique_name_in_owner = true
 layout_mode = 2
-text = "Open"
+text = "📂 Open"
 
 [node name="SaveButton" type="Button" parent="TopBarBg/Margin/VBox/TopBar"]
 unique_name_in_owner = true
 layout_mode = 2
-text = "Save"
+text = "💾 Save"
 disabled = true
 
 [node name="ImportButton" type="Button" parent="TopBarBg/Margin/VBox/TopBar"]
 unique_name_in_owner = true
 layout_mode = 2
-text = "Import"
+text = "📋 Import"
 
 [node name="ExportButton" type="Button" parent="TopBarBg/Margin/VBox/TopBar"]
 unique_name_in_owner = true
 layout_mode = 2
-text = "Export"
+text = "📤 Export"
 
 [node name="Sep1" type="VSeparator" parent="TopBarBg/Margin/VBox/TopBar"]
 layout_mode = 2
@@ -60,19 +61,19 @@ layout_mode = 2
 [node name="UndoButton" type="Button" parent="TopBarBg/Margin/VBox/TopBar"]
 unique_name_in_owner = true
 layout_mode = 2
-text = "Undo"
+text = "↩ Undo"
 disabled = true
 
 [node name="RedoButton" type="Button" parent="TopBarBg/Margin/VBox/TopBar"]
 unique_name_in_owner = true
 layout_mode = 2
-text = "Redo"
+text = "↪ Redo"
 disabled = true
 
 [node name="ArrangeButton" type="Button" parent="TopBarBg/Margin/VBox/TopBar"]
 unique_name_in_owner = true
 layout_mode = 2
-text = "Arrange"
+text = "⬡ Arrange"
 
 [node name="ShowZonesCheck" type="CheckBox" parent="TopBarBg/Margin/VBox/TopBar"]
 unique_name_in_owner = true
@@ -204,7 +205,7 @@ offset_left = 406.0
 offset_top = 74.0
 offset_right = 430.0
 offset_bottom = 100.0
-text = "<"
+text = "◀"
 
 [node name="OpenDialog" type="PanelContainer" parent="."]
 unique_name_in_owner = true
@@ -288,7 +289,7 @@ offset_top = 74.0
 offset_right = 0.0
 offset_bottom = 100.0
 grow_horizontal = 0
-text = "<"
+text = "◀"
 
 [node name="HistoryResizeHandle" type="Control" parent="."]
 unique_name_in_owner = true
@@ -303,3 +304,27 @@ offset_right = -400.0
 grow_horizontal = 0
 mouse_filter = 0
 mouse_default_cursor_shape = 10
+
+[node name="SampleDataPanel" parent="." instance=ExtResource("2")]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_top = -250.0
+grow_vertical = 0
+
+[node name="SampleDataToggle" type="Button" parent="."]
+unique_name_in_owner = true
+layout_mode = 1
+anchor_left = 0.5
+anchor_top = 1.0
+anchor_right = 0.5
+anchor_bottom = 1.0
+offset_left = -40.0
+offset_top = -26.0
+offset_right = 40.0
+offset_bottom = 0.0
+grow_horizontal = 2
+text = "▲ Data"

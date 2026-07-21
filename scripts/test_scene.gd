@@ -41,7 +41,7 @@ func _process(_delta: float) -> void:
         var rel = RelationshipScene.instantiate()
         rel.setup(entity_a, entity_b)
         rel.a_is_mandatory = true  # Customer must place
-        rel.b_is_many = true  # one or more Orders
+        rel.b_cardinality = 2  # one or more Orders
         rel.b_is_mandatory = true
         add_child(rel)
         move_child(rel, 0)

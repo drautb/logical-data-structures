@@ -22,7 +22,12 @@ const FLAT_LINEEDIT := preload("res://styles/lineedit_flat.tres")
 
 func _ready() -> void:
     name_edit.text = entity_name
-    name_edit.text_changed.connect(func(t): entity_name = t)
+    name_edit.text_changed.connect(
+        func(t):
+            entity_name = t
+            _update_name_width()
+    )
+    _update_name_width()
     var _old_name := [""]
     name_edit.focus_entered.connect(
         func():
@@ -54,6 +59,13 @@ func _ready() -> void:
     handle_style.corner_radius_top_left = 3
     handle_style.corner_radius_top_right = 3
     drag_handle.add_theme_stylebox_override("panel", handle_style)
+
+
+func _update_name_width() -> void:
+    var font = name_edit.get_theme_font("font")
+    var font_size = name_edit.get_theme_font_size("font_size")
+    var text_width = font.get_string_size(entity_name, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+    name_edit.custom_minimum_size.x = maxf(120.0, text_width + 20.0)
 
 
 func _compact_button(btn: Button) -> void:

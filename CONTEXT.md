@@ -2,7 +2,7 @@
 
 ## Getting Started (for new sessions)
 
-1. Project lives at `/local/home/drautb/scratch/2026-06-18-data-modeling-tool`
+1. Project lives at `~/GitHub/drautb/logical-data-structures`
 2. If `godot-test` Docker image doesn't exist, rebuild it:
    ```bash
    docker build -t godot-test -f - . <<'EOF'
